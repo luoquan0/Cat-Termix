@@ -128,6 +128,7 @@ function publicError(
   const requestId = randomUUID();
   const status = failure instanceof AgentError ? failure.status : 500;
   if (status >= 500) {
+    if (status === 503) res.setHeader("Retry-After", "2");
     ctx.log.error(
       `Local Agent API failure ${requestId}: ${req.method} ${req.path}`,
       failure instanceof Error ? failure : new Error(String(failure)),
