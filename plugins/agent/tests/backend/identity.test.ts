@@ -144,6 +144,44 @@ describe("Local Agent signed identity", () => {
     });
   });
 });
+describe("Local Agent state queue protection", () => {
+  it("bounds queued state writes and reports current queue depth", async () => {
+    const ctx = fakeContext();
+    const originalSet = ctx.kv.set.bind(ctx.kv);
+    let unblock: () => void = () => {};
+    let notifyStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    ctx.kv.set = async (key, value) => {
+      notifyStarted();
+      await gate;
+      await originalSet(key, value);
+    };
+
+    const store = new AgentStore(ctx);
+    const first = store.update(() => true);
+    await started;
+    const queued = Array.from({ length: 255 }, () => store.update(() => true));
+
+    expect(store.getMetrics()).toEqual({
+      pendingUpdates: 256,
+      maxPendingUpdates: 256,
+    });
+    await expect(store.update(() => true)).rejects.toMatchObject({
+      status: 503,
+      code: "AGENT_STORE_BUSY",
+    });
+
+    unblock();
+    await Promise.all([first, ...queued]);
+    expect(store.getMetrics().pendingUpdates).toBe(0);
+  });
+});
+
 describe("Local Agent durable idempotency", () => {
   it("stores successful results and rejects reuse for a different command", async () => {
     const store = new AgentStore(fakeContext());
