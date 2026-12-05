@@ -1063,17 +1063,30 @@ export class AgentOperations {
               ),
             );
           }, SFTP_CONNECT_TIMEOUT_MS);
-          connection.client.sftp((failure, handle) => {
-            if (settled) {
-              handle?.end();
-              return;
+          try {
+            connection.client.sftp((failure, handle) => {
+              if (settled) {
+                try {
+                  handle?.end();
+                } catch {
+                  // A late channel callback must not escape after timeout.
+                }
+                return;
+              }
+              settled = true;
+              clearTimeout(timer);
+              if (failure) reject(failure);
+              else if (!handle)
+                reject(new Error("SFTP channel was not created"));
+              else resolve(handle);
+            });
+          } catch (failure) {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(failure);
             }
-            settled = true;
-            clearTimeout(timer);
-            if (failure) reject(failure);
-            else if (!handle) reject(new Error("SFTP channel was not created"));
-            else resolve(handle);
-          });
+          }
         });
 
         let timer: NodeJS.Timeout | undefined;
@@ -1211,6 +1224,7 @@ export class AgentOperations {
         let finished = false;
         let closed = false;
         let settled = false;
+        let timer: NodeJS.Timeout;
         const finish = (failure?: Error) => {
           if (settled) return;
           settled = true;
@@ -1218,7 +1232,7 @@ export class AgentOperations {
           if (failure) reject(failure);
           else resolve();
         };
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           finish(
             new AgentError(
               504,
