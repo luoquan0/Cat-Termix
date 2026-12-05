@@ -297,7 +297,20 @@ export class AgentStore {
   }
 
   async read(): Promise<AgentState> {
-    const stored = await this.ctx.kv.get("agent-v1-state");
+    let stored: unknown;
+    try {
+      stored = await this.ctx.kv.get("agent-v1-state");
+    } catch (failure) {
+      this.ctx.log?.error(
+        "Local Agent state read failed",
+        failure instanceof Error ? failure : new Error(String(failure)),
+      );
+      throw new AgentError(
+        503,
+        "AGENT_STORE_READ_FAILED",
+        "Agent 状态存储暂时不可读取，请稍后重试",
+      );
+    }
     if (!stored || typeof stored !== "object") return blank();
     const value = structuredClone(stored as AgentState);
     return {
