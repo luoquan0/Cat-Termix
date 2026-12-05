@@ -138,7 +138,11 @@ describe("Local Agent signed identity", () => {
         projectIds: [],
         hostIds: [],
       });
-      const req = signedRequest("/agent/v1/servers", keys.privateKey, device.id);
+      const req = signedRequest(
+        "/agent/v1/servers",
+        keys.privateKey,
+        device.id,
+      );
       await expect(
         store.authenticate(req, Buffer.from("tampered")),
       ).rejects.toMatchObject({
@@ -428,7 +432,10 @@ describe("v12 editable and removable device grants", () => {
         store.updateGrant("u1", device.id, { ...device, scopes: [] }),
       ).rejects.toMatchObject({ code: "INVALID_GRANT" });
       await expect(
-        store.updateGrant("u1", device.id, { ...device, expiresAt: "yesterday" }),
+        store.updateGrant("u1", device.id, {
+          ...device,
+          expiresAt: "yesterday",
+        }),
       ).rejects.toMatchObject({ code: "INVALID_GRANT" });
       expect((await store.read()).devices[0].scopes).toEqual(["files:read"]);
     },
