@@ -27,6 +27,10 @@ interface PromptState {
   run?: PendingRun;
 }
 const LIMIT = 64 * 1024;
+// These keys only move the cursor, redraw/scroll the terminal, or report focus.
+// They must not make an otherwise idle shell look like it has unsubmitted input.
+const NON_MUTATING_INPUT =
+  /^(?:\x0c|[\x01\x02\x05\x06]|\x1b\[[0-9;]*[CDFH]|\x1b\[(?:1|4|5|6)~|\x1b\[[IO])$/;
 
 /** Executes on the existing PTY, never a second SSH connection. */
 export class SharedTerminalRunner {
@@ -52,6 +56,7 @@ export class SharedTerminalRunner {
         s.run.cancel("Interrupted by the user (Ctrl+C)");
       return false;
     }
+    if (NON_MUTATING_INPUT.test(data)) return true;
     if (/[\r\n\x03]/.test(data)) {
       s.ready = false;
       s.dirty = false;
@@ -148,10 +153,25 @@ export class SharedTerminalRunner {
       throw new Error(
         "The shared terminal is disconnected; no command was sent",
       );
-    if (!this.isReady(session.id))
+    if (!this.isReady(session.id)) {
+      const reason = s.run
+        ? "another shared terminal task is running"
+        : s.alternate
+          ? "a full-screen terminal application is active"
+          : s.dirty
+            ? "the shell has unsubmitted input or command-history text"
+            : "the Bash/zsh Readline prompt has not confirmed that it is idle";
+      const nextStep = s.run
+        ? "Wait for that task to finish or stop it from the same terminal."
+        : s.alternate
+          ? "Exit the full-screen application and return to the shell prompt."
+          : s.dirty
+            ? "Finish or clear the pending input; do not press Enter unless you intend to run it."
+            : "At an empty Bash/zsh prompt, press Enter once to refresh the prompt state.";
       throw new Error(
-        "Shared terminal is busy or its idle shell prompt is unconfirmed. Finish the current program/input and press Enter at a Bash/zsh prompt, or select isolated execution. No command was sent.",
+        `Shared terminal unavailable: ${reason}. ${nextStep} No command was sent. Reading terminal scrollback is read-only and does not change prompt state.`,
       );
+    }
     if (
       !command.trim() ||
       command.length > 16_384 ||
