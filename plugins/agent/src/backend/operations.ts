@@ -105,6 +105,11 @@ export function serverHostId(value: unknown): number {
 }
 function persistenceIssue(failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);
+  if (
+    failure instanceof AgentError &&
+    failure.code === "AGENT_PERSISTENCE_BUSY"
+  )
+    return "Agent 持久化队列繁忙，请稍后重试";
   if (/exceeds.*byte limit|maximum safe size|data too long/i.test(message))
     return "记录超过插件 KV 容量，请检查历史数据";
   if (/SQLITE_BUSY|database is locked|lock wait timeout/i.test(message))
