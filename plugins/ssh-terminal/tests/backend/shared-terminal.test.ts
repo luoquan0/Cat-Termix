@@ -46,7 +46,9 @@ describe("shared PTY execution", () => {
     ).rejects.toThrow("full-screen terminal application");
     expect(t.stream.write).not.toHaveBeenCalled();
   });
-  it("does not mark an idle prompt busy for cursor navigation or screen redraw keys", () => {
+  it(
+    "does not mark an idle prompt busy for cursor navigation or screen redraw keys",
+    () => {
     const t = setup();
     t.ready();
     for (const key of [
@@ -70,14 +72,18 @@ describe("shared PTY execution", () => {
       expect(t.runner.isReady("s1")).toBe(true);
     }
   });
-  it("keeps partially typed input busy while allowing cursor movement", () => {
+  it(
+    "keeps partially typed input busy while allowing cursor movement",
+    () => {
     const t = setup();
     t.ready();
     t.runner.input("s1", "echo pending");
     expect(t.runner.input("s1", "\x1b[D")).toBe(true);
     expect(t.runner.isReady("s1")).toBe(false);
   });
-  it("treats command-history navigation as potentially unsubmitted input", () => {
+  it(
+    "treats command-history navigation as potentially unsubmitted input",
+    () => {
     const t = setup();
     t.ready();
     expect(t.runner.input("s1", "\x1b[A")).toBe(true);
