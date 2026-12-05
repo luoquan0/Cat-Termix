@@ -30,7 +30,7 @@ const LIMIT = 64 * 1024;
 // These keys only move the cursor, redraw/scroll the terminal, or report focus.
 // They must not make an otherwise idle shell look like it has unsubmitted input.
 const NON_MUTATING_INPUT =
-  /^(?:\x0c|[\x01\x02\x05\x06]|\x1b\[[0-9;]*[CDFH]|\x1b\[(?:1|4|5|6)~|\x1b\[[IO])$/;
+  /^(?:\x0c|[\x01\x02\x05\x06]|\x1b\[[0-9;]*[CDFH]|\x1b\[(?:1|4|5|6)~|\x1b\[[IO]|\x1bO[CDHF])$/;
 
 /** Executes on the existing PTY, never a second SSH connection. */
 export class SharedTerminalRunner {
