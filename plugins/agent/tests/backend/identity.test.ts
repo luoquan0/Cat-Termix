@@ -133,11 +133,7 @@ describe("Local Agent signed identity", () => {
       projectIds: [],
       hostIds: [],
     });
-    const req = signedRequest(
-      "/agent/v1/servers",
-      keys.privateKey,
-      device.id,
-    );
+    const req = signedRequest("/agent/v1/servers", keys.privateKey, device.id);
     await expect(
       store.authenticate(req, Buffer.from("tampered")),
     ).rejects.toMatchObject({
@@ -169,9 +165,7 @@ describe("Local Agent state queue protection", () => {
     const store = new AgentStore(ctx);
     const first = store.update(() => true);
     await started;
-    const queued = Array.from({ length: 255 }, () =>
-      store.update(() => true),
-    );
+    const queued = Array.from({ length: 255 }, () => store.update(() => true));
 
     expect(store.getMetrics()).toEqual({
       pendingUpdates: 256,
