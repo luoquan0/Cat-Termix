@@ -159,7 +159,9 @@ export async function activate(ctx: PluginContext) {
   const operations = new AgentOperations(ctx);
   const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
   eventLoopDelay.enable();
-  ctx.disposables.add(() => eventLoopDelay.disable());
+  ctx.disposables.add(() => {
+    eventLoopDelay.disable();
+  });
   // Large v24 histories can need many slow KV writes when v25 shards them.
   // Never block the plugin's 30-second activation deadline on migration.
   // Until restoration is durably complete, refuse ALL device operations.
