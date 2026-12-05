@@ -237,10 +237,11 @@ export class AgentOperations {
       }
       await fn();
     });
-    this.writeQueue = next.catch(() => undefined);
-    return next.finally(() => {
+    const settled = next.finally(() => {
       this.pendingWrites -= 1;
     });
+    this.writeQueue = settled.catch(() => undefined);
+    return settled;
   }
   private saveJobs() {
     return this.enqueue(() => this.jobRecords.save([...this.jobs.values()]));
