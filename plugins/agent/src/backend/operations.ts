@@ -10,6 +10,12 @@ import {
 } from "./identity.js";
 import { AgentRecordCollection } from "./persistence.js";
 
+const MAX_PENDING_PERSIST_WRITES = 128;
+const PERSIST_QUEUE_WARN_MS = 2_000;
+const SFTP_CONNECT_TIMEOUT_MS = 30_000;
+const SFTP_OPERATION_TIMEOUT_MS = 120_000;
+const SFTP_OPERATION_GUARD_MS = 125_000;
+
 type JobStatus =
   "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELED" | "TIMED_OUT";
 export type Job = {
@@ -99,6 +105,11 @@ export function serverHostId(value: unknown): number {
 }
 function persistenceIssue(failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);
+  if (
+    failure instanceof AgentError &&
+    failure.code === "AGENT_PERSISTENCE_BUSY"
+  )
+    return "Agent 持久化队列繁忙，请稍后重试";
   if (/exceeds.*byte limit|maximum safe size|data too long/i.test(message))
     return "记录超过插件 KV 容量，请检查历史数据";
   if (/SQLITE_BUSY|database is locked|lock wait timeout/i.test(message))
@@ -136,6 +147,7 @@ export class AgentOperations {
   private readonly cancelRequests = new Set<string>();
   private readonly activeSessions = new Map<string, Runtime>();
   private writeQueue: Promise<void> = Promise.resolve();
+  private pendingWrites = 0;
   private flushTimers = new Map<string, NodeJS.Timeout>();
   private jobs = new Map<string, Job>();
   private sessions = new Map<string, Session>();
@@ -155,6 +167,24 @@ export class AgentOperations {
       "agent-session-v2",
       100,
     );
+  }
+
+  getMetrics() {
+    const queuedJobs = [...this.jobs.values()].filter(
+      (job) => job.state === "QUEUED",
+    ).length;
+    const runningJobs = [...this.jobs.values()].filter(
+      (job) => job.state === "RUNNING",
+    ).length;
+    return {
+      persistenceQueueDepth: this.pendingWrites,
+      maxPersistenceQueueDepth: MAX_PENDING_PERSIST_WRITES,
+      queuedJobs,
+      runningJobs,
+      activeJobs: this.activeJobs.size,
+      activeSessions: this.activeSessions.size,
+      totalSessions: this.sessions.size,
+    };
   }
 
   async restore() {
@@ -184,9 +214,34 @@ export class AgentOperations {
     await this.saveSessions();
   }
   private enqueue(fn: () => Promise<void>): Promise<void> {
-    const next = this.writeQueue.then(fn);
-    this.writeQueue = next.catch(() => undefined);
-    return next;
+    if (this.pendingWrites >= MAX_PENDING_PERSIST_WRITES) {
+      this.ctx.log?.warn(
+        `Local Agent persistence queue is full (depth=${this.pendingWrites})`,
+      );
+      return Promise.reject(
+        new AgentError(
+          503,
+          "AGENT_PERSISTENCE_BUSY",
+          "Agent 历史记录正在集中写入，请稍后重试",
+        ),
+      );
+    }
+    this.pendingWrites += 1;
+    const queuedAt = Date.now();
+    const next = this.writeQueue.then(async () => {
+      const waitedMs = Date.now() - queuedAt;
+      if (waitedMs >= PERSIST_QUEUE_WARN_MS) {
+        this.ctx.log?.warn(
+          `Local Agent persistence queue wait was ${waitedMs}ms (depth=${this.pendingWrites})`,
+        );
+      }
+      await fn();
+    });
+    const settled = next.finally(() => {
+      this.pendingWrites -= 1;
+    });
+    this.writeQueue = settled.catch(() => undefined);
+    return settled;
   }
   private saveJobs() {
     return this.enqueue(() => this.jobRecords.save([...this.jobs.values()]));
@@ -980,23 +1035,120 @@ export class AgentOperations {
     requireScope(device, scope);
     const id = await this.assertHost(device, serverId);
     return this.ctx.asUser(device.ownerId, async () => {
-      const connection = await this.ctx.ssh.connect<Client>(id, {
-        purpose: "agent-file",
-        profile: "stream",
-      });
+      let connection: { client: Client; dispose: () => void };
       try {
-        const sftp = await new Promise<SFTPWrapper>((resolve, reject) =>
-          connection.client.sftp((err, handle) =>
-            err ? reject(err) : resolve(handle),
-          ),
+        connection = await this.ctx.ssh.connect<Client>(id, {
+          purpose: "agent-file",
+          profile: "stream",
+          timeoutMs: SFTP_CONNECT_TIMEOUT_MS,
+        });
+      } catch (failure) {
+        if (failure instanceof AgentError) throw failure;
+        this.ctx.log?.error(
+          `Local Agent SSH file connection failed for host ${id}`,
+          failure instanceof Error ? failure : new Error(String(failure)),
         );
+        throw new AgentError(
+          502,
+          "SSH_FILE_CONNECT_FAILED",
+          "无法建立远程文件连接，请检查 SSH 状态后重试",
+        );
+      }
+
+      let sftp: SFTPWrapper | null = null;
+      try {
+        sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            settled = true;
+            reject(
+              new AgentError(
+                504,
+                "SFTP_CHANNEL_TIMEOUT",
+                "等待远程 SFTP 通道超时",
+              ),
+            );
+          }, SFTP_CONNECT_TIMEOUT_MS);
+          try {
+            connection.client.sftp((failure, handle) => {
+              if (settled) {
+                try {
+                  handle?.end();
+                } catch {
+                  // A late channel callback must not escape after timeout.
+                }
+                return;
+              }
+              settled = true;
+              clearTimeout(timer);
+              if (failure) {
+                try {
+                  handle?.end();
+                } catch {
+                  // The connection is disposed by the enclosing finally block.
+                }
+                reject(failure);
+              } else if (!handle) {
+                reject(new Error("SFTP channel was not created"));
+              } else {
+                resolve(handle);
+              }
+            });
+          } catch (failure) {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(failure);
+            }
+          }
+        });
+
+        let timer: NodeJS.Timeout | undefined;
         try {
-          return await fn(sftp);
+          const operation = Promise.resolve().then(() => fn(sftp!));
+          const timeout = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(
+              () =>
+                reject(
+                  new AgentError(
+                    504,
+                    "SFTP_OPERATION_TIMEOUT",
+                    "远程文件操作超时；请先确认远程文件状态，再决定是否重试",
+                  ),
+                ),
+              SFTP_OPERATION_GUARD_MS,
+            );
+          });
+          return await Promise.race([operation, timeout]);
         } finally {
-          sftp.end();
+          if (timer) clearTimeout(timer);
         }
+      } catch (failure) {
+        if (failure instanceof AgentError) throw failure;
+        this.ctx.log?.error(
+          `Local Agent SFTP operation failed for host ${id}`,
+          failure instanceof Error ? failure : new Error(String(failure)),
+        );
+        const message =
+          failure instanceof Error ? failure.message.slice(0, 160) : "未知错误";
+        throw new AgentError(
+          502,
+          "SFTP_OPERATION_FAILED",
+          `远程 SFTP 操作失败：${message}`,
+        );
       } finally {
-        connection.dispose();
+        try {
+          sftp?.end();
+        } catch {
+          // The SSH connection is disposed immediately below as a final guard.
+        }
+        try {
+          connection.dispose();
+        } catch (failure) {
+          this.ctx.log?.warn(
+            `Local Agent SSH file connection cleanup failed for host ${id}: ${failure instanceof Error ? failure.message : String(failure)}`,
+          );
+        }
       }
     });
   }
@@ -1037,7 +1189,10 @@ export class AgentOperations {
       await new Promise<void>((resolve, reject) => {
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 4_194_304) stream.destroy(new Error("文件读取超过 4 MiB"));
+          if (size > 4_194_304)
+            stream.destroy(
+              new AgentError(413, "FILE_TOO_LARGE", "文件读取超过 4 MiB"),
+            );
           else chunks.push(chunk);
         });
         stream.on("end", resolve);
@@ -1065,7 +1220,9 @@ export class AgentOperations {
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
           if (size > 64 * 1024 * 1024)
-            stream.destroy(new Error("下载超过 64 MiB"));
+            stream.destroy(
+              new AgentError(413, "FILE_TOO_LARGE", "下载超过 64 MiB"),
+            );
           else buffers.push(chunk);
         });
         stream.on("end", resolve);
@@ -1089,9 +1246,47 @@ export class AgentOperations {
           flags: "w",
           mode: 0o600,
         });
-        stream.once("error", reject);
-        stream.once("close", resolve);
-        stream.end(bytes);
+        let finished = false;
+        let closed = false;
+        let settled = false;
+        let timer: NodeJS.Timeout;
+        const finish = (failure?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (failure) reject(failure);
+          else resolve();
+        };
+        timer = setTimeout(() => {
+          finish(
+            new AgentError(
+              504,
+              "SFTP_UPLOAD_TIMEOUT",
+              "文件上传超时；请先检查远程文件是否已写入，再决定是否重试",
+            ),
+          );
+          stream.destroy();
+        }, SFTP_OPERATION_TIMEOUT_MS);
+        stream.once("finish", () => {
+          finished = true;
+          if (closed) finish();
+        });
+        stream.once("close", () => {
+          closed = true;
+          if (!finished) {
+            finish(new Error("SFTP upload stream closed before finishing"));
+          } else {
+            finish();
+          }
+        });
+        stream.once("error", (failure: Error) => finish(failure));
+        try {
+          stream.end(bytes);
+        } catch (failure) {
+          finish(
+            failure instanceof Error ? failure : new Error(String(failure)),
+          );
+        }
       });
       return { serverId: String(serverId), path, size: bytes.length };
     });

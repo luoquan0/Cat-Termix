@@ -29,119 +29,189 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe("shared PTY execution", () => {
-  it("refuses unknown/busy prompts, partial input, and alternate-screen applications", async () => {
-    const t = setup();
-    await expect(
-      t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
-    t.ready();
-    t.runner.input("s1", "unfinished");
-    await expect(
-      t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
-    t.ready();
-    t.runner.filterOutput("s1", "\x1b[?1049h");
-    await expect(
-      t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
-    expect(t.stream.write).not.toHaveBeenCalled();
-  });
-  it("handles split markers and only reports success after verified exit and a fresh prompt", async () => {
-    const t = setup();
-    t.ready();
-    const pending = t.runner.execute(
-      t.session,
-      "echo one\necho two",
-      undefined,
-      t.busy,
-    );
-    const m = t.marker();
-    expect(t.stream.write.mock.calls[0][0]).not.toContain("\n");
-    expect(
+  it(
+    "refuses unknown/busy prompts, partial input, and alternate-screen applications",
+    async () => {
+      const t = setup();
+      await expect(
+        t.runner.execute(t.session, "id", undefined, t.busy),
+      ).rejects.toThrow("Readline prompt");
+      t.ready();
+      t.runner.input("s1", "unfinished");
+      await expect(
+        t.runner.execute(t.session, "id", undefined, t.busy),
+      ).rejects.toThrow("unsubmitted input");
+      t.ready();
+      t.runner.filterOutput("s1", "\x1b[?1049h");
+      await expect(
+        t.runner.execute(t.session, "id", undefined, t.busy),
+      ).rejects.toThrow("full-screen terminal application");
+      expect(t.stream.write).not.toHaveBeenCalled();
+    },
+  );
+  it(
+    "does not mark an idle prompt busy for cursor navigation or screen redraw keys",
+    () => {
+      const t = setup();
+      t.ready();
+      for (const key of [
+        "\x0c",
+        "\x01",
+        "\x02",
+        "\x05",
+        "\x06",
+        "\x1b[D",
+        "\x1b[C",
+        "\x1b[H",
+        "\x1b[F",
+        "\x1b[1~",
+        "\x1b[4~",
+        "\x1b[5~",
+        "\x1b[6~",
+        "\x1b[I",
+        "\x1b[O",
+        "\x1bOD",
+        "\x1bOC",
+        "\x1bOH",
+        "\x1bOF",
+      ]) {
+        expect(t.runner.input("s1", key)).toBe(true);
+        expect(t.runner.isReady("s1")).toBe(true);
+      }
+    },
+  );
+  it(
+    "keeps partially typed input busy while allowing cursor movement",
+    () => {
+      const t = setup();
+      t.ready();
+      t.runner.input("s1", "echo pending");
+      expect(t.runner.input("s1", "\x1b[D")).toBe(true);
+      expect(t.runner.isReady("s1")).toBe(false);
+    },
+  );
+  it(
+    "treats command-history navigation as potentially unsubmitted input",
+    () => {
+      const t = setup();
+      t.ready();
+      expect(t.runner.input("s1", "\x1b[A")).toBe(true);
+      expect(t.runner.isReady("s1")).toBe(false);
+    },
+  );
+  it(
+    "handles split markers and only reports success after verified exit and a fresh prompt",
+    async () => {
+      const t = setup();
+      t.ready();
+      const pending = t.runner.execute(
+        t.session,
+        "echo one\necho two",
+        undefined,
+        t.busy,
+      );
+      const m = t.marker();
+      expect(t.stream.write.mock.calls[0][0]).not.toContain("\n");
+      expect(
+        t.runner.filterOutput(
+          "s1",
+          "encoded wrapper echo" + m.begin.slice(0, 12),
+        ),
+      ).toBe("");
+      let shown = t.runner.filterOutput(
+        "s1",
+        m.begin.slice(12) + "one\r\ntwo\r\n" + m.end.slice(0, 8),
+      );
+      shown += t.runner.filterOutput("s1", m.end.slice(8) + "0\x1f");
+      expect(t.runner.isReady("s1")).toBe(false);
+      t.ready();
+      expect(await pending).toEqual({ output: "one\r\ntwo\r\n", code: 0 });
+      expect(shown).toContain("[AI] $ echo one\r\n> echo two");
+      expect(shown).toContain("one\r\ntwo");
+      expect(shown).not.toContain("CAT_AI_");
+      expect(shown).not.toContain("encoded wrapper");
+      expect(t.busy.mock.calls).toEqual([[true], [false]]);
+    },
+  );
+  it(
+    "never closes SSH on cancellation, blocks interleaving, and cannot execute twice concurrently",
+    async () => {
+      const t = setup();
+      t.ready();
+      const pending = t.runner.execute(
+        t.session,
+        "sleep 30",
+        undefined,
+        t.busy,
+      );
+      await expect(
+        t.runner.execute(t.session, "another command", undefined, t.busy),
+      ).rejects.toThrow();
+      expect(t.runner.input("s1", "\x1b[1;20R")).toBe(true);
+      expect(t.runner.input("s1", "human command\r")).toBe(false);
+      expect(t.runner.input("s1", "\x03")).toBe(false);
+      expect((await pending).error).toContain("Ctrl+C");
+      expect(t.stream.write).toHaveBeenCalledTimes(2);
+      expect(t.stream.write.mock.calls[1][0]).toBe("\x03");
+      expect(t.stream.end).not.toHaveBeenCalled();
+      expect(t.stream.destroy).not.toHaveBeenCalled();
+      expect(t.runner.isReady("s1")).toBe(false);
+      t.ready();
+      expect(t.runner.isReady("s1")).toBe(true);
+    },
+  );
+  it(
+    "caps model output, preserves non-zero exit status and times out safely",
+    async () => {
+      const t = setup();
+      t.ready();
+      const p = t.runner.execute(t.session, "generate", undefined, t.busy);
+      const m = t.marker();
       t.runner.filterOutput(
         "s1",
-        "encoded wrapper echo" + m.begin.slice(0, 12),
-      ),
-    ).toBe("");
-    let shown = t.runner.filterOutput(
-      "s1",
-      m.begin.slice(12) + "one\r\ntwo\r\n" + m.end.slice(0, 8),
-    );
-    shown += t.runner.filterOutput("s1", m.end.slice(8) + "0\x1f");
-    expect(t.runner.isReady("s1")).toBe(false);
-    t.ready();
-    expect(await pending).toEqual({ output: "one\r\ntwo\r\n", code: 0 });
-    expect(shown).toContain("[AI] $ echo one\r\n> echo two");
-    expect(shown).toContain("one\r\ntwo");
-    expect(shown).not.toContain("CAT_AI_");
-    expect(shown).not.toContain("encoded wrapper");
-    expect(t.busy.mock.calls).toEqual([[true], [false]]);
-  });
-  it("never closes SSH on cancellation, blocks interleaving, and cannot execute twice concurrently", async () => {
-    const t = setup();
-    t.ready();
-    const pending = t.runner.execute(t.session, "sleep 30", undefined, t.busy);
-    await expect(
-      t.runner.execute(t.session, "another command", undefined, t.busy),
-    ).rejects.toThrow();
-    expect(t.runner.input("s1", "\x1b[1;20R")).toBe(true);
-    expect(t.runner.input("s1", "human command\r")).toBe(false);
-    expect(t.runner.input("s1", "\x03")).toBe(false);
-    expect((await pending).error).toContain("Ctrl+C");
-    expect(t.stream.write).toHaveBeenCalledTimes(2);
-    expect(t.stream.write.mock.calls[1][0]).toBe("\x03");
-    expect(t.stream.end).not.toHaveBeenCalled();
-    expect(t.stream.destroy).not.toHaveBeenCalled();
-    expect(t.runner.isReady("s1")).toBe(false);
-    t.ready();
-    expect(t.runner.isReady("s1")).toBe(true);
-  });
-  it("caps model output, preserves non-zero exit status and times out safely", async () => {
-    const t = setup();
-    t.ready();
-    const p = t.runner.execute(t.session, "generate", undefined, t.busy);
-    const m = t.marker();
-    t.runner.filterOutput(
-      "s1",
-      m.begin + "x".repeat(100_000) + m.end + "7\x1f\x1b[?2004h",
-    );
-    const r = await p;
-    expect(r.code).toBe(7);
-    expect(r.error).toContain("Exited with code 7");
-    expect(r.output.length).toBeLessThan(66_000);
-    expect(r.output).toContain("truncated");
-    vi.useFakeTimers();
-    const timed = t.runner.execute(
-      t.session,
-      "sleep 30",
-      undefined,
-      t.busy,
-      10,
-    );
-    await vi.advanceTimersByTimeAsync(11);
-    expect((await timed).error).toContain("timed out");
-    expect(t.stream.end).not.toHaveBeenCalled();
-  });
-  it("rejects control injection and cancels on disconnect or caller abort", async () => {
-    const t = setup();
-    t.ready();
-    await expect(
-      t.runner.execute(t.session, "echo ok\x1b[31m", undefined, t.busy),
-    ).rejects.toThrow("control");
-    const controller = new AbortController();
-    const p = t.runner.execute(
-      t.session,
-      "sleep 30",
-      controller.signal,
-      t.busy,
-    );
-    controller.abort();
-    expect((await p).error).toContain("Stopped");
-    t.ready();
-    const closed = t.runner.execute(t.session, "sleep 30", undefined, t.busy);
-    t.stream.emit("close");
-    expect((await closed).error).toContain("connection ended");
-  });
+        m.begin + "x".repeat(100_000) + m.end + "7\x1f\x1b[?2004h",
+      );
+      const r = await p;
+      expect(r.code).toBe(7);
+      expect(r.error).toContain("Exited with code 7");
+      expect(r.output.length).toBeLessThan(66_000);
+      expect(r.output).toContain("truncated");
+      vi.useFakeTimers();
+      const timed = t.runner.execute(
+        t.session,
+        "sleep 30",
+        undefined,
+        t.busy,
+        10,
+      );
+      await vi.advanceTimersByTimeAsync(11);
+      expect((await timed).error).toContain("timed out");
+      expect(t.stream.end).not.toHaveBeenCalled();
+    },
+  );
+  it(
+    "rejects control injection and cancels on disconnect or caller abort",
+    async () => {
+      const t = setup();
+      t.ready();
+      await expect(
+        t.runner.execute(t.session, "echo ok\x1b[31m", undefined, t.busy),
+      ).rejects.toThrow("control");
+      const controller = new AbortController();
+      const p = t.runner.execute(
+        t.session,
+        "sleep 30",
+        controller.signal,
+        t.busy,
+      );
+      controller.abort();
+      expect((await p).error).toContain("Stopped");
+      t.ready();
+      const closed = t.runner.execute(t.session, "sleep 30", undefined, t.busy);
+      t.stream.emit("close");
+      expect((await closed).error).toContain("connection ended");
+    },
+  );
   it.skipIf(process.platform !== "linux")(
     "runs multiline commands inside a real Bash PTY and keeps it alive after exit and Ctrl+C",
     async () => {

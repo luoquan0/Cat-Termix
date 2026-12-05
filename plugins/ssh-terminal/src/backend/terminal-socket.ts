@@ -34,6 +34,7 @@ import {
   type TerminalLogger,
 } from "./helpers.js";
 import { SSHAuthManager } from "./keyboard-prompt.js";
+import { classifyTerminalClose } from "./terminal-close.js";
 import { HOST_KEYS } from "./settings.js";
 import {
   isMessageAllowedForParticipant,
@@ -2109,18 +2110,10 @@ export function createTerminalSocket(deps: TerminalSocketDeps) {
               stream.on("close", (code: number | null) => {
                 const session = sessionManager.getSession(boundSessionId);
                 if (session) {
-                  if (code != null) {
-                    sessionManager.broadcast(boundSessionId!, {
-                      type: "session_ended",
-                      code,
-                    });
-                  } else {
-                    sessionManager.broadcast(boundSessionId!, {
-                      type: "disconnected",
-                      message: "Connection lost",
-                      graceful: true,
-                    });
-                  }
+                  sessionManager.broadcast(
+                    boundSessionId!,
+                    classifyTerminalClose(code),
+                  );
                 }
                 if (boundSessionId) {
                   sessionManager.destroySession(boundSessionId);
