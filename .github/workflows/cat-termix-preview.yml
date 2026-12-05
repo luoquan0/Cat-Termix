@@ -57,7 +57,8 @@ jobs:
           npm test --workspace @termix-plugin/ai -- --maxWorkers=2 2>&1 | tee /tmp/cat-termix-reports/ai-tests.log
       - name: Agent device, editable grants and transport regression tests
         run: |
-          npm test --workspace @termix-plugin/agent
+          set -o pipefail
+          npm test --workspace @termix-plugin/agent 2>&1 | tee /tmp/cat-termix-reports/agent-tests.log
           node --test docker/agent/transport-config.test.mjs
       - name: Terminal regression tests
         run: npm test --workspace @termix-plugin/ssh-terminal 2>&1 | tee /tmp/cat-termix-reports/terminal-tests.log
