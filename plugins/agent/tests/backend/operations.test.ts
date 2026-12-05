@@ -464,10 +464,7 @@ describe("root execution requires an explicit opt-in device grant", () => {
 });
 
 describe("Local Agent SFTP reliability", () => {
-  function attachSftp(
-    f: ReturnType<typeof fixture>,
-    sftp: unknown,
-  ) {
+  function attachSftp(f: ReturnType<typeof fixture>, sftp: unknown) {
     const client = f.client as unknown as {
       sftp: (callback: (failure: Error | null, handle: unknown) => void) => void;
     };
