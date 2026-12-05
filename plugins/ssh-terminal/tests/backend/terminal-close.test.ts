@@ -12,21 +12,23 @@ describe("terminal close classification", () => {
   it(
     "keeps the terminal recoverable after a transport close without an exit code",
     () => {
-    expect(classifyTerminalClose(null)).toEqual({
-      type: "disconnected",
-      message: "Connection lost",
-      graceful: false,
-    });
-  });
+      expect(classifyTerminalClose(null)).toEqual({
+        type: "disconnected",
+        message: "Connection lost",
+        graceful: false,
+      });
+    },
+  );
 
   it(
     "treats a non-zero shell exit as unexpected instead of closing the tab",
     () => {
-    expect(classifyTerminalClose(255)).toEqual({
-      type: "disconnected",
-      message: "SSH shell exited unexpectedly with code 255",
-      graceful: false,
-      exitCode: 255,
-    });
-  });
+      expect(classifyTerminalClose(255)).toEqual({
+        type: "disconnected",
+        message: "SSH shell exited unexpectedly with code 255",
+        graceful: false,
+        exitCode: 255,
+      });
+    },
+  );
 });
