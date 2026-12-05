@@ -1188,7 +1188,10 @@ export class AgentOperations {
       await new Promise<void>((resolve, reject) => {
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 4_194_304) stream.destroy(new Error("文件读取超过 4 MiB"));
+          if (size > 4_194_304)
+            stream.destroy(
+              new AgentError(413, "FILE_TOO_LARGE", "文件读取超过 4 MiB"),
+            );
           else chunks.push(chunk);
         });
         stream.on("end", resolve);
@@ -1216,7 +1219,9 @@ export class AgentOperations {
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
           if (size > 64 * 1024 * 1024)
-            stream.destroy(new Error("下载超过 64 MiB"));
+            stream.destroy(
+              new AgentError(413, "FILE_TOO_LARGE", "下载超过 64 MiB"),
+            );
           else buffers.push(chunk);
         });
         stream.on("end", resolve);
