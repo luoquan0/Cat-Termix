@@ -590,9 +590,7 @@ describe("v12 future host permissions", () => {
       "43",
       "44",
     ]);
-    expect(
-      (await ops.publicHosts(fixed)).map((row) => row.serverId),
-    ).toEqual([
+    expect((await ops.publicHosts(fixed)).map((row) => row.serverId)).toEqual([
       "42",
     ]);
     const dynamic = { ...fixed, includeFutureHosts: true };
