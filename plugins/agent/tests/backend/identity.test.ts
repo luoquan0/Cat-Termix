@@ -145,7 +145,9 @@ describe("Local Agent signed identity", () => {
   });
 });
 describe("Local Agent state queue protection", () => {
-  it("bounds queued state writes and reports current queue depth", async () => {
+  it(
+    "bounds queued state writes and reports current queue depth",
+    async () => {
     const ctx = fakeContext();
     const originalSet = ctx.kv.set.bind(ctx.kv);
     let unblock: () => void = () => {};
