@@ -108,11 +108,7 @@ describe("Local Agent persistent SSH sessions", () => {
     const ops = new AgentOperations(f.ctx);
     await ops.restore();
     expect(ops.sessionStatus(DEVICE, session.id).state).toBe("FAILED");
-    const reattached = await ops.attachSession(
-      DEVICE,
-      session.id,
-      "read-only",
-    );
+    const reattached = await ops.attachSession(DEVICE, session.id, "read-only");
     expect(reattached.session.state).toBe("RUNNING");
     expect(f.ctx.hosts.checkAccess).toHaveBeenCalledWith(42, "connect");
     expect(f.stream.write).toHaveBeenCalledWith(
@@ -471,8 +467,8 @@ describe("Local Agent SFTP reliability", () => {
   function attachSftp(f: ReturnType<typeof fixture>, sftp: unknown) {
     const client = f.client as unknown as {
       sftp: (
-      callback: (failure: Error | null, handle: unknown) => void,
-    ) => void;
+        callback: (failure: Error | null, handle: unknown) => void,
+      ) => void;
     };
     client.sftp = vi.fn(
       (callback: (failure: Error | null, handle: unknown) => void) =>
@@ -581,9 +577,7 @@ describe("v12 future host permissions", () => {
       projectIds: [projectId("lab")],
       hostIds: [42],
     };
-    expect(
-      (await ops.publicHosts(fixed)).map((row) => row.serverId),
-    ).toEqual([
+    expect((await ops.publicHosts(fixed)).map((row) => row.serverId)).toEqual([
       "42",
     ]);
     hosts.push(
@@ -591,9 +585,7 @@ describe("v12 future host permissions", () => {
       { ...hosts[0], id: 44, folder: "other", name: "outside" },
       { ...hosts[0], id: 45, userId: "another-user", name: "private" },
     );
-    expect(
-      (await ops.publicHosts(DEVICE)).map((row) => row.serverId),
-    ).toEqual([
+    expect((await ops.publicHosts(DEVICE)).map((row) => row.serverId)).toEqual([
       "42",
       "43",
       "44",
@@ -604,9 +596,7 @@ describe("v12 future host permissions", () => {
       "42",
     ]);
     const dynamic = { ...fixed, includeFutureHosts: true };
-    expect(
-      (await ops.publicHosts(dynamic)).map((row) => row.serverId),
-    ).toEqual(
+    expect((await ops.publicHosts(dynamic)).map((row) => row.serverId)).toEqual(
       ["42", "43"],
     );
     expect(await ops.assertHost(dynamic, "43")).toBe(43);
