@@ -121,12 +121,7 @@ describe("shared PTY execution", () => {
   it("never closes SSH on cancellation, blocks interleaving, and cannot execute twice concurrently", async () => {
     const t = setup();
     t.ready();
-    const pending = t.runner.execute(
-      t.session,
-      "sleep 30",
-      undefined,
-      t.busy,
-    );
+    const pending = t.runner.execute(t.session, "sleep 30", undefined, t.busy);
     await expect(
       t.runner.execute(t.session, "another command", undefined, t.busy),
     ).rejects.toThrow();
