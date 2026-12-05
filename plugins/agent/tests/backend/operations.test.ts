@@ -476,7 +476,9 @@ describe("Local Agent SFTP reliability", () => {
     );
   }
 
-  it("reports upload success only after the remote stream finishes and closes", async () => {
+  it(
+    "reports upload success only after the remote stream finishes and closes",
+    async () => {
     const f = fixture();
     const ops = new AgentOperations(f.ctx);
     await ops.restore();
