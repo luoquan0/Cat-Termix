@@ -1249,16 +1249,10 @@ export class AgentOperations {
         let finished = false;
         let closed = false;
         let settled = false;
-        let timer: NodeJS.Timeout;
-        const finish = (failure?: Error) => {
+        const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
-          if (failure) reject(failure);
-          else resolve();
-        };
-        timer = setTimeout(() => {
-          finish(
+          reject(
             new AgentError(
               504,
               "SFTP_UPLOAD_TIMEOUT",
@@ -1267,6 +1261,13 @@ export class AgentOperations {
           );
           stream.destroy();
         }, SFTP_OPERATION_TIMEOUT_MS);
+        const finish = (failure?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (failure) reject(failure);
+          else resolve();
+        };
         stream.once("finish", () => {
           finished = true;
           if (closed) finish();
