@@ -33,17 +33,17 @@ describe("shared PTY execution", () => {
     const t = setup();
     await expect(
       t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
+    ).rejects.toThrow("Readline prompt");
     t.ready();
     t.runner.input("s1", "unfinished");
     await expect(
       t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
+    ).rejects.toThrow("unsubmitted input");
     t.ready();
     t.runner.filterOutput("s1", "\x1b[?1049h");
     await expect(
       t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("idle shell prompt");
+    ).rejects.toThrow("full-screen terminal application");
     expect(t.stream.write).not.toHaveBeenCalled();
   });
   it("does not mark an idle prompt busy for cursor navigation or screen redraw keys", () => {
