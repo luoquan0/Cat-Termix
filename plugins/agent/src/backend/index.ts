@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import express, {
   type NextFunction,
   type Request,
@@ -116,28 +118,47 @@ function sessionRequired(req: AgentRequest, ctx: PluginContext) {
     );
 }
 function publicError(
-  error: unknown,
+  failure: unknown,
   req: Request,
   res: Response,
   next: NextFunction,
+  ctx: PluginContext,
 ) {
-  void req;
   void next;
+  const requestId = randomUUID();
+  const status = failure instanceof AgentError ? failure.status : 500;
+  if (status >= 500) {
+    ctx.log.error(
+      `Local Agent API failure ${requestId}: ${req.method} ${req.path}`,
+      failure instanceof Error ? failure : new Error(String(failure)),
+    );
+  }
   if (res.headersSent) {
     res.end();
     return;
   }
-  if (error instanceof AgentError) {
-    res.status(error.status).json({ code: error.code, error: error.message });
+  if (failure instanceof AgentError) {
+    if (failure.status >= 500) res.setHeader("X-Request-Id", requestId);
+    res.status(failure.status).json({
+      code: failure.code,
+      error: failure.message,
+      ...(failure.status >= 500 ? { requestId } : {}),
+    });
     return;
   }
-  res
-    .status(500)
-    .json({ code: "AGENT_INTERNAL_ERROR", error: "Agent 请求处理失败" });
+  res.setHeader("X-Request-Id", requestId);
+  res.status(500).json({
+    code: "AGENT_INTERNAL_ERROR",
+    error: "Agent 请求处理失败",
+    requestId,
+  });
 }
 export async function activate(ctx: PluginContext) {
   const store = new AgentStore(ctx);
   const operations = new AgentOperations(ctx);
+  const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  eventLoopDelay.enable();
+  ctx.disposables.add(() => eventLoopDelay.disable());
   // Large v24 histories can need many slow KV writes when v25 shards them.
   // Never block the plugin's 30-second activation deadline on migration.
   // Until restoration is durably complete, refuse ALL device operations.
@@ -688,7 +709,24 @@ export async function activate(ctx: PluginContext) {
     });
   router.get(
     "/admin/status",
-    manager(async (_req, res) => res.json({ ok: true })),
+    manager(async (_req, res) => {
+      const milliseconds = (nanoseconds: number) =>
+        Number.isFinite(nanoseconds)
+          ? Math.round((nanoseconds / 1_000_000) * 100) / 100
+          : 0;
+      res.json({
+        ok: true,
+        queues: {
+          agentStore: store.getMetrics(),
+          operations: operations.getMetrics(),
+        },
+        eventLoopDelayMs: {
+          mean: milliseconds(eventLoopDelay.mean),
+          p99: milliseconds(eventLoopDelay.percentile(99)),
+          max: milliseconds(eventLoopDelay.max),
+        },
+      });
+    }),
   );
   router.get(
     "/admin/devices",
@@ -971,7 +1009,10 @@ export async function activate(ctx: PluginContext) {
       res.json(await policySnapshot(req));
     }),
   );
-  router.use(publicError);
+  router.use(
+    (failure: unknown, req: Request, res: Response, next: NextFunction) =>
+      publicError(failure, req, res, next, ctx),
+  );
 
   ctx.log.info(
     "Local Agent routes mounted at /agent/v1; device API is available after history recovery; admin UI at /plugin-api/agent/admin",
