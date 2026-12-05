@@ -1029,7 +1029,7 @@ export class AgentOperations {
     requireScope(device, scope);
     const id = await this.assertHost(device, serverId);
     return this.ctx.asUser(device.ownerId, async () => {
-      let connection: Awaited<ReturnType<typeof this.ctx.ssh.connect<Client>>>;
+      let connection: { client: Client; dispose: () => void };
       try {
         connection = await this.ctx.ssh.connect<Client>(id, {
           purpose: "agent-file",
@@ -1241,7 +1241,13 @@ export class AgentOperations {
           }
         });
         stream.once("error", (failure: Error) => finish(failure));
-        stream.end(bytes);
+        try {
+          stream.end(bytes);
+        } catch (failure) {
+          finish(
+            failure instanceof Error ? failure : new Error(String(failure)),
+          );
+        }
       });
       return { serverId: String(serverId), path, size: bytes.length };
     });
