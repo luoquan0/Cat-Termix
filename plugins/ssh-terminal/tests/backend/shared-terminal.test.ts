@@ -70,6 +70,10 @@ describe("shared PTY execution", () => {
         "\x1b[6~",
         "\x1b[I",
         "\x1b[O",
+        "\x1bOD",
+        "\x1bOC",
+        "\x1bOH",
+        "\x1bOF",
       ]) {
         expect(t.runner.input("s1", key)).toBe(true);
         expect(t.runner.isReady("s1")).toBe(true);
