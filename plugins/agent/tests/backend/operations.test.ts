@@ -471,7 +471,10 @@ describe("Local Agent SFTP reliability", () => {
     const client = f.client as unknown as {
       sftp: (callback: (failure: Error | null, handle: unknown) => void) => void;
     };
-    client.sftp = vi.fn((callback) => callback(null, sftp));
+    client.sftp = vi.fn(
+      (callback: (failure: Error | null, handle: unknown) => void) =>
+        callback(null, sftp),
+    );
   }
 
   it("reports upload success only after the remote stream finishes and closes", async () => {
