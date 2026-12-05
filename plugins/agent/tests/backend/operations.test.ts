@@ -479,82 +479,84 @@ describe("Local Agent SFTP reliability", () => {
   it(
     "reports upload success only after the remote stream finishes and closes",
     async () => {
-    const f = fixture();
-    const ops = new AgentOperations(f.ctx);
-    await ops.restore();
-    const writeStream = new EventEmitter() as EventEmitter & {
-      end: (bytes: Buffer) => void;
-      destroy: () => void;
-    };
-    writeStream.end = vi.fn(() => {
-      queueMicrotask(() => {
-        writeStream.emit("finish");
-        writeStream.emit("close");
+      const f = fixture();
+      const ops = new AgentOperations(f.ctx);
+      await ops.restore();
+      const writeStream = new EventEmitter() as EventEmitter & {
+        end: (bytes: Buffer) => void;
+        destroy: () => void;
+      };
+      writeStream.end = vi.fn(() => {
+        queueMicrotask(() => {
+          writeStream.emit("finish");
+          writeStream.emit("close");
+        });
       });
-    });
-    writeStream.destroy = vi.fn();
-    const sftp = {
-      createWriteStream: vi.fn(() => writeStream),
-      end: vi.fn(),
-    };
-    attachSftp(f, sftp);
-    const device: Device = {
-      ...DEVICE,
-      scopes: [...DEVICE.scopes, "files:write"],
-    };
+      writeStream.destroy = vi.fn();
+      const sftp = {
+        createWriteStream: vi.fn(() => writeStream),
+        end: vi.fn(),
+      };
+      attachSftp(f, sftp);
+      const device: Device = {
+        ...DEVICE,
+        scopes: [...DEVICE.scopes, "files:write"],
+      };
 
-    const result = await ops.uploadFile(
-      device,
-      "42",
-      "/tmp/agent-upload-test.txt",
-      Buffer.from("payload"),
-    );
+      const result = await ops.uploadFile(
+        device,
+        "42",
+        "/tmp/agent-upload-test.txt",
+        Buffer.from("payload"),
+      );
 
-    expect(result).toMatchObject({
-      serverId: "42",
-      path: "/tmp/agent-upload-test.txt",
-      size: 7,
-    });
-    expect(writeStream.end).toHaveBeenCalledWith(Buffer.from("payload"));
-    expect(sftp.end).toHaveBeenCalledTimes(1);
-    expect(f.dispose).toHaveBeenCalledTimes(1);
-    await ops.stop();
-  });
+      expect(result).toMatchObject({
+        serverId: "42",
+        path: "/tmp/agent-upload-test.txt",
+        size: 7,
+      });
+      expect(writeStream.end).toHaveBeenCalledWith(Buffer.from("payload"));
+      expect(sftp.end).toHaveBeenCalledTimes(1);
+      expect(f.dispose).toHaveBeenCalledTimes(1);
+      await ops.stop();
+    },
+  );
 
   it(
     "does not report success when the remote upload stream closes before finish",
     async () => {
-    const f = fixture();
-    const ops = new AgentOperations(f.ctx);
-    await ops.restore();
-    const writeStream = new EventEmitter() as EventEmitter & {
-      end: (bytes: Buffer) => void;
-      destroy: () => void;
-    };
-    writeStream.end = vi.fn(() => {
-      queueMicrotask(() => writeStream.emit("close"));
-    });
-    writeStream.destroy = vi.fn();
-    const sftp = {
-      createWriteStream: vi.fn(() => writeStream),
-      end: vi.fn(),
-    };
-    attachSftp(f, sftp);
-    const device: Device = {
-      ...DEVICE,
-      scopes: [...DEVICE.scopes, "files:write"],
-    };
+      const f = fixture();
+      const ops = new AgentOperations(f.ctx);
+      await ops.restore();
+      const writeStream = new EventEmitter() as EventEmitter & {
+        end: (bytes: Buffer) => void;
+        destroy: () => void;
+      };
+      writeStream.end = vi.fn(() => {
+        queueMicrotask(() => writeStream.emit("close"));
+      });
+      writeStream.destroy = vi.fn();
+      const sftp = {
+        createWriteStream: vi.fn(() => writeStream),
+        end: vi.fn(),
+      };
+      attachSftp(f, sftp);
+      const device: Device = {
+        ...DEVICE,
+        scopes: [...DEVICE.scopes, "files:write"],
+      };
 
-    await expect(
-      ops.uploadFile(device, "42", "/tmp/incomplete.txt", Buffer.from("x")),
-    ).rejects.toMatchObject({
-      status: 502,
-      code: "SFTP_OPERATION_FAILED",
-    });
-    expect(sftp.end).toHaveBeenCalledTimes(1);
-    expect(f.dispose).toHaveBeenCalledTimes(1);
-    await ops.stop();
-  });
+      await expect(
+        ops.uploadFile(device, "42", "/tmp/incomplete.txt", Buffer.from("x")),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: "SFTP_OPERATION_FAILED",
+      });
+      expect(sftp.end).toHaveBeenCalledTimes(1);
+      expect(f.dispose).toHaveBeenCalledTimes(1);
+      await ops.stop();
+    },
+  );
 });
 
 describe("v12 future host permissions", () => {
