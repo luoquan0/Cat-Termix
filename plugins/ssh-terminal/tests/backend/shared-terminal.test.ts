@@ -49,46 +49,49 @@ describe("shared PTY execution", () => {
   it(
     "does not mark an idle prompt busy for cursor navigation or screen redraw keys",
     () => {
-    const t = setup();
-    t.ready();
-    for (const key of [
-      "\x0c",
-      "\x01",
-      "\x02",
-      "\x05",
-      "\x06",
-      "\x1b[D",
-      "\x1b[C",
-      "\x1b[H",
-      "\x1b[F",
-      "\x1b[1~",
-      "\x1b[4~",
-      "\x1b[5~",
-      "\x1b[6~",
-      "\x1b[I",
-      "\x1b[O",
-    ]) {
-      expect(t.runner.input("s1", key)).toBe(true);
-      expect(t.runner.isReady("s1")).toBe(true);
-    }
-  });
+      const t = setup();
+      t.ready();
+      for (const key of [
+        "\x0c",
+        "\x01",
+        "\x02",
+        "\x05",
+        "\x06",
+        "\x1b[D",
+        "\x1b[C",
+        "\x1b[H",
+        "\x1b[F",
+        "\x1b[1~",
+        "\x1b[4~",
+        "\x1b[5~",
+        "\x1b[6~",
+        "\x1b[I",
+        "\x1b[O",
+      ]) {
+        expect(t.runner.input("s1", key)).toBe(true);
+        expect(t.runner.isReady("s1")).toBe(true);
+      }
+    },
+  );
   it(
     "keeps partially typed input busy while allowing cursor movement",
     () => {
-    const t = setup();
-    t.ready();
-    t.runner.input("s1", "echo pending");
-    expect(t.runner.input("s1", "\x1b[D")).toBe(true);
-    expect(t.runner.isReady("s1")).toBe(false);
-  });
+      const t = setup();
+      t.ready();
+      t.runner.input("s1", "echo pending");
+      expect(t.runner.input("s1", "\x1b[D")).toBe(true);
+      expect(t.runner.isReady("s1")).toBe(false);
+    },
+  );
   it(
     "treats command-history navigation as potentially unsubmitted input",
     () => {
-    const t = setup();
-    t.ready();
-    expect(t.runner.input("s1", "\x1b[A")).toBe(true);
-    expect(t.runner.isReady("s1")).toBe(false);
-  });
+      const t = setup();
+      t.ready();
+      expect(t.runner.input("s1", "\x1b[A")).toBe(true);
+      expect(t.runner.isReady("s1")).toBe(false);
+    },
+  );
   it("handles split markers and only reports success after verified exit and a fresh prompt", async () => {
     const t = setup();
     t.ready();
