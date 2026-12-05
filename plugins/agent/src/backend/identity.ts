@@ -281,9 +281,20 @@ function blank(): AgentState {
  * read/modify/write race across HTTP requests and consumes a signature nonce
  * durably before a side effect can begin.
  */
+const MAX_PENDING_AGENT_UPDATES = 256;
+const AGENT_STORE_QUEUE_WARN_MS = 2_000;
+
 export class AgentStore {
   private queue: Promise<void> = Promise.resolve();
+  private pendingUpdates = 0;
   constructor(private readonly ctx: PluginContext) {}
+
+  getMetrics() {
+    return {
+      pendingUpdates: this.pendingUpdates,
+      maxPendingUpdates: MAX_PENDING_AGENT_UPDATES,
+    };
+  }
 
   async read(): Promise<AgentState> {
     const stored = await this.ctx.kv.get("agent-v1-state");
@@ -301,6 +312,18 @@ export class AgentStore {
     };
   }
   async update<T>(run: (data: AgentState) => T | Promise<T>): Promise<T> {
+    if (this.pendingUpdates >= MAX_PENDING_AGENT_UPDATES) {
+      this.ctx.log?.warn(
+        `Local Agent state queue is full (depth=${this.pendingUpdates})`,
+      );
+      throw new AgentError(
+        503,
+        "AGENT_STORE_BUSY",
+        "Agent 状态存储正在处理大量请求，请稍后重试",
+      );
+    }
+    this.pendingUpdates += 1;
+    const queuedAt = Date.now();
     let release: () => void = () => {};
     const previous = this.queue;
     this.queue = new Promise<void>((resolve) => {
@@ -308,6 +331,12 @@ export class AgentStore {
     });
     await previous;
     try {
+      const waitedMs = Date.now() - queuedAt;
+      if (waitedMs >= AGENT_STORE_QUEUE_WARN_MS) {
+        this.ctx.log?.warn(
+          `Local Agent state queue wait was ${waitedMs}ms (depth=${this.pendingUpdates})`,
+        );
+      }
       const data = await this.read();
       const now = Date.now();
       data.requests = data.requests.filter(
@@ -318,10 +347,23 @@ export class AgentStore {
       for (const [key, entry] of Object.entries(data.idempotency))
         if (entry.until < now) delete data.idempotency[key];
       const result = await run(data);
-      await this.ctx.kv.set("agent-v1-state", data);
+      try {
+        await this.ctx.kv.set("agent-v1-state", data);
+      } catch (failure) {
+        this.ctx.log?.error(
+          "Local Agent state persistence failed",
+          failure instanceof Error ? failure : new Error(String(failure)),
+        );
+        throw new AgentError(
+          503,
+          "AGENT_STORE_WRITE_FAILED",
+          "Agent 状态存储暂时不可用，请稍后重试",
+        );
+      }
       return result;
     } finally {
       release();
+      this.pendingUpdates -= 1;
     }
   }
   async createRequest(deviceName: unknown, rawPublicKey: unknown) {
