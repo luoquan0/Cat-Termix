@@ -1075,10 +1075,18 @@ export class AgentOperations {
               }
               settled = true;
               clearTimeout(timer);
-              if (failure) reject(failure);
-              else if (!handle)
+              if (failure) {
+                try {
+                  handle?.end();
+                } catch {
+                  // The connection is disposed by the enclosing finally block.
+                }
+                reject(failure);
+              } else if (!handle) {
                 reject(new Error("SFTP channel was not created"));
-              else resolve(handle);
+              } else {
+                resolve(handle);
+              }
             });
           } catch (failure) {
             if (!settled) {
@@ -1128,7 +1136,13 @@ export class AgentOperations {
         } catch {
           // The SSH connection is disposed immediately below as a final guard.
         }
-        connection.dispose();
+        try {
+          connection.dispose();
+        } catch (failure) {
+          this.ctx.log?.warn(
+            `Local Agent SSH file connection cleanup failed for host ${id}: ${failure instanceof Error ? failure.message : String(failure)}`,
+          );
+        }
       }
     });
   }
