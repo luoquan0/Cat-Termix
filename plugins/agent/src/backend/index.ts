@@ -159,9 +159,6 @@ export async function activate(ctx: PluginContext) {
   const operations = new AgentOperations(ctx);
   const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
   eventLoopDelay.enable();
-  ctx.disposables.add(() => {
-    eventLoopDelay.disable();
-  });
   // Large v24 histories can need many slow KV writes when v25 shards them.
   // Never block the plugin's 30-second activation deadline on migration.
   // Until restoration is durably complete, refuse ALL device operations.
@@ -185,6 +182,7 @@ export async function activate(ctx: PluginContext) {
   );
   // A retiring plugin must not race a still-running migration with stop().
   ctx.disposables.add(async () => {
+    eventLoopDelay.disable();
     await restoring;
     // A failed restore can leave partial maps. Never overwrite the index
     // with that incomplete state while tearing the plugin down.
