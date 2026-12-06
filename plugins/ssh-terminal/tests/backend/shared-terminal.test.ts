@@ -66,6 +66,24 @@ describe("shared PTY execution", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(t.runner.isReady("s1")).toBe(false);
   });
+  it("does not probe after submitting a non-empty command", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.runner.input("s1", "uname -a\r");
+    t.runner.filterOutput(
+      "s1",
+      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    await vi.advanceTimersByTimeAsync(250);
+    expect(t.runner.isReady("s1")).toBe(false);
+    t.runner.input("s1", "\r");
+    t.runner.filterOutput(
+      "s1",
+      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.runner.isReady("s1")).toBe(true);
+  });
   it("does not mistake ordinary command output for a shell prompt", async () => {
     vi.useFakeTimers();
     const t = setup();
