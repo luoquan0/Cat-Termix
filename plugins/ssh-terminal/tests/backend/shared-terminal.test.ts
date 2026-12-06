@@ -46,15 +46,12 @@ describe("shared PTY execution", () => {
     ).rejects.toThrow("full-screen terminal application");
     expect(t.stream.write).not.toHaveBeenCalled();
   });
-  it("confirms a BusyBox-style prompt after an explicit Enter", () => {
+  it("confirms a BusyBox-style prompt after an explicit Enter", async () => {
     vi.useFakeTimers();
     const t = setup();
     expect(t.runner.isReady("s1")).toBe(false);
     t.runner.input("s1", "\r");
-    t.runner.filterOutput(
-      "s1",
-      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
-    );
+    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
     expect(t.runner.isReady("s1")).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
     expect(t.runner.isReady("s1")).toBe(true);
@@ -90,7 +87,10 @@ describe("shared PTY execution", () => {
     const marker = t.marker();
     t.runner.filterOutput(
       "s1",
-      marker.begin + "aarch64\r\n" + marker.end + "0\x1f" +
+      marker.begin +
+        "aarch64\r\n" +
+        marker.end +
+        "0\x1f" +
         "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
     );
     expect(t.runner.isReady("s1")).toBe(false);
