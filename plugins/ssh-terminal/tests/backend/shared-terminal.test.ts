@@ -84,6 +84,15 @@ describe("shared PTY execution", () => {
     expect(await pending).toEqual({ output: "aarch64\r\n", code: 0 });
     expect(t.runner.isReady("s1")).toBe(true);
   });
+  it("keeps startup detection active while the terminal scrolls", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    expect(t.runner.input("s1", "\x1b[5~")).toBe(true);
+    t.runner.filterOutput("s1", "\r\nWelcome to OpenWrt\r\n");
+    t.runner.filterOutput("s1", "\x1b[32mzhang@TUF_3600-CA68:/tmp/home/root# \x1b[0m");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.runner.isReady("s1")).toBe(true);
+  });
   it("does not accept generic prompt-like output during shell startup", async () => {
     vi.useFakeTimers();
     const t = setup();
