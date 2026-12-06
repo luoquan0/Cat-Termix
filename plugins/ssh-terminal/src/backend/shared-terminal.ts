@@ -26,8 +26,7 @@ interface PromptState {
   tail: string;
   readlinePromptSeen: boolean;
   probePending: boolean;
-  probeSawNewline: boolean;
-  probeAllowFirstLine: boolean;
+  probeHasLineStart: boolean;
   probeBuffer: string;
   probeTimer?: NodeJS.Timeout;
   readyWaiters: Set<() => void>;
@@ -58,8 +57,8 @@ export class SharedTerminalRunner {
         // The first PTY output belongs to shell startup. Probe it immediately
         // so non-Readline shells can become ready without a synthetic Enter.
         probePending: true,
-        probeSawNewline: false,
-        probeAllowFirstLine: true,
+        // The PTY stream boundary is a valid start of the first prompt line.
+        probeHasLineStart: true,
         probeBuffer: "",
         readyWaiters: new Set(),
       };
@@ -82,7 +81,7 @@ export class SharedTerminalRunner {
     }
     if (NON_MUTATING_INPUT.test(data)) {
       // Scrolling/cursor keys must not cancel initial shell-startup detection.
-      if (!s.probeAllowFirstLine) this.clearPromptProbe(s);
+      if (!s.probeHasLineStart) this.clearPromptProbe(s);
       return true;
     }
     if (/[\r\n\x03]/.test(data)) {
@@ -105,8 +104,7 @@ export class SharedTerminalRunner {
     if (s.probeTimer) clearTimeout(s.probeTimer);
     s.probeTimer = undefined;
     s.probePending = false;
-    s.probeSawNewline = false;
-    s.probeAllowFirstLine = false;
+    s.probeHasLineStart = false;
     s.probeBuffer = "";
   }
   private beginPromptProbe(s: PromptState): void {
@@ -128,12 +126,11 @@ export class SharedTerminalRunner {
       return Promise.resolve(false);
     return new Promise((resolve) => {
       let settled = false;
-      let timer: NodeJS.Timeout | undefined;
       let check: () => void = () => {};
       const finish = () => {
         if (settled) return;
         settled = true;
-        if (timer) clearTimeout(timer);
+        clearTimeout(timer);
         signal?.removeEventListener("abort", finish);
         s.readyWaiters.delete(check);
         resolve(this.states.get(id) === s && this.isReady(id));
@@ -150,7 +147,7 @@ export class SharedTerminalRunner {
         )
           finish();
       };
-      timer = setTimeout(finish, INITIAL_PROMPT_WAIT_MS);
+      const timer = setTimeout(finish, INITIAL_PROMPT_WAIT_MS);
       s.readyWaiters.add(check);
       signal?.addEventListener("abort", finish, { once: true });
       check();
@@ -165,7 +162,7 @@ export class SharedTerminalRunner {
   private observePromptProbe(s: PromptState, data: string): void {
     if (!s.probePending || s.readlinePromptSeen) return;
     s.probeBuffer = (s.probeBuffer + data).slice(-2048);
-    s.probeSawNewline ||= /[\r\n]/.test(data);
+    s.probeHasLineStart ||= /[\r\n]/.test(data);
     const candidate = () => {
       const plain = stripVTControlCharacters(s.probeBuffer).replace(
         /\r\n?/g,
@@ -173,8 +170,7 @@ export class SharedTerminalRunner {
       );
       return plain.slice(plain.lastIndexOf("\n") + 1).trimEnd();
     };
-    const hasLineStart = s.probeSawNewline || s.probeAllowFirstLine;
-    if (!hasLineStart || !SHELL_PROMPT.test(candidate())) {
+    if (!s.probeHasLineStart || !SHELL_PROMPT.test(candidate())) {
       if (s.probeTimer) clearTimeout(s.probeTimer);
       s.probeTimer = undefined;
       return;
@@ -185,7 +181,7 @@ export class SharedTerminalRunner {
       if (
         !s.probePending ||
         s.readlinePromptSeen ||
-        !(s.probeSawNewline || s.probeAllowFirstLine) ||
+        !s.probeHasLineStart ||
         !SHELL_PROMPT.test(candidate())
       )
         return;
