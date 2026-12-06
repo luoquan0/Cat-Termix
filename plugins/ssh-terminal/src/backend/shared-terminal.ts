@@ -24,9 +24,17 @@ interface PromptState {
   dirty: boolean;
   alternate: boolean;
   tail: string;
+  readlinePromptSeen: boolean;
+  probePending: boolean;
+  probeSawNewline: boolean;
+  probeBuffer: string;
+  probeTimer?: NodeJS.Timeout;
   run?: PendingRun;
 }
 const LIMIT = 64 * 1024;
+const PROMPT_PROBE_DELAY_MS = 200;
+const SHELL_PROMPT =
+  /^(?:[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128}(?::[^\r\n]{0,128})?|\[[^\]\r\n]{1,160}\])[#$%>]$/;
 // These keys only move the cursor, redraw/scroll the terminal, or report focus.
 // They must not make an otherwise idle shell look like it has unsubmitted input.
 const NON_MUTATING_INPUT =
@@ -38,7 +46,16 @@ export class SharedTerminalRunner {
   private state(id: string): PromptState {
     let state = this.states.get(id);
     if (!state) {
-      state = { ready: false, dirty: false, alternate: false, tail: "" };
+      state = {
+        ready: false,
+        dirty: false,
+        alternate: false,
+        tail: "",
+        readlinePromptSeen: false,
+        probePending: false,
+        probeSawNewline: false,
+        probeBuffer: "",
+      };
       this.states.set(id, state);
     }
     return state;
@@ -56,24 +73,84 @@ export class SharedTerminalRunner {
         s.run.cancel("Interrupted by the user (Ctrl+C)");
       return false;
     }
-    if (NON_MUTATING_INPUT.test(data)) return true;
+    if (NON_MUTATING_INPUT.test(data)) {
+      this.clearPromptProbe(s);
+      return true;
+    }
     if (/[\r\n\x03]/.test(data)) {
       s.ready = false;
       s.dirty = false;
-    } else if (data) s.dirty = true;
+      this.beginPromptProbe(s);
+    } else if (data) {
+      this.clearPromptProbe(s);
+      s.dirty = true;
+    }
     return true;
   }
-  /** Observe Readline prompt state, without guessing from a printed dollar sign. */
+  private clearPromptProbe(s: PromptState): void {
+    if (s.probeTimer) clearTimeout(s.probeTimer);
+    s.probeTimer = undefined;
+    s.probePending = false;
+    s.probeSawNewline = false;
+    s.probeBuffer = "";
+  }
+  private beginPromptProbe(s: PromptState): void {
+    this.clearPromptProbe(s);
+    s.probePending = true;
+  }
+  /**
+   * BusyBox ash and other non-Readline shells do not emit bracketed-paste
+   * mode markers. After an explicit Enter/Ctrl+C, accept only a stable,
+   * host-qualified shell prompt; never infer readiness from arbitrary output.
+   */
+  private observePromptProbe(s: PromptState, data: string): void {
+    if (!s.probePending || s.readlinePromptSeen) return;
+    s.probeBuffer = (s.probeBuffer + data).slice(-2048);
+    s.probeSawNewline ||= /[\r\n]/.test(data);
+    const candidate = () => {
+      const plain = stripVTControlCharacters(s.probeBuffer).replace(
+        /\r\n?/g,
+        "\n",
+      );
+      return plain.slice(plain.lastIndexOf("\n") + 1).trimEnd();
+    };
+    if (!s.probeSawNewline || !SHELL_PROMPT.test(candidate())) {
+      if (s.probeTimer) clearTimeout(s.probeTimer);
+      s.probeTimer = undefined;
+      return;
+    }
+    if (s.probeTimer) clearTimeout(s.probeTimer);
+    s.probeTimer = setTimeout(() => {
+      s.probeTimer = undefined;
+      if (
+        !s.probePending ||
+        s.readlinePromptSeen ||
+        !s.probeSawNewline ||
+        !SHELL_PROMPT.test(candidate())
+      )
+        return;
+      this.clearPromptProbe(s);
+      s.ready = true;
+      s.dirty = false;
+      if (s.run && s.run.code !== null) s.run.finish();
+    }, PROMPT_PROBE_DELAY_MS);
+  }
+  /** Observe shell prompt state without treating arbitrary output as a prompt. */
   filterOutput(id: string, data: string): string {
     const s = this.state(id);
     const controls = s.tail + data;
     const pattern = /\x1b\[\?(2004|1049|1047|47)([hl])/g;
     for (const match of controls.matchAll(pattern)) {
       if (match[1] === "2004") {
-        s.ready = match[2] === "h";
-        if (s.ready) s.dirty = false;
+        if (match[2] === "h") {
+          s.readlinePromptSeen = true;
+          this.clearPromptProbe(s);
+          s.ready = true;
+          s.dirty = false;
+        } else s.ready = false;
       } else s.alternate = match[2] === "h";
     }
+    this.observePromptProbe(s, data);
     const escape = controls.lastIndexOf("\x1b");
     const tail = escape >= 0 ? controls.slice(escape) : "";
     s.tail = /^\x1b(?:\[(?:\?(?:\d*)?)?)?$/.test(tail) ? tail : "";
@@ -110,6 +187,10 @@ export class SharedTerminalRunner {
             run.pending.slice(closing + 1);
           run.pending = "";
           if (s.ready) run.finish();
+          else if (!s.readlinePromptSeen) {
+            this.beginPromptProbe(s);
+            this.observePromptProbe(s, visible.slice(visible.indexOf("\r\n[AI] exit:")));
+          }
           return visible;
         }
       }
@@ -160,14 +241,14 @@ export class SharedTerminalRunner {
           ? "a full-screen terminal application is active"
           : s.dirty
             ? "the shell has unsubmitted input or command-history text"
-            : "the Bash/zsh Readline prompt has not confirmed that it is idle";
+            : "the shell prompt has not confirmed that it is idle";
       const nextStep = s.run
         ? "Wait for that task to finish or stop it from the same terminal."
         : s.alternate
           ? "Exit the full-screen application and return to the shell prompt."
           : s.dirty
             ? "Finish or clear the pending input; do not press Enter unless you intend to run it."
-            : "At an empty Bash/zsh prompt, press Enter once to refresh the prompt state.";
+            : "At an empty shell prompt, press Enter once; non-Readline shells are checked against the returned host-qualified prompt.";
       throw new Error(
         `Shared terminal unavailable: ${reason}. ${nextStep} No command was sent. Reading terminal scrollback is read-only and does not change prompt state.`,
       );
@@ -264,6 +345,8 @@ export class SharedTerminalRunner {
     this.states.get(id)?.run?.cancel(reason);
   }
   forget(id: string): void {
+    const state = this.states.get(id);
+    if (state) this.clearPromptProbe(state);
     this.cancel(id, "Shared terminal was closed");
     this.states.delete(id);
   }
