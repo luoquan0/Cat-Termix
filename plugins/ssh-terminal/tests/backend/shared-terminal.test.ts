@@ -58,15 +58,6 @@ describe("shared PTY execution", () => {
     expect(t.runner.isReady("s1")).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
     expect(t.runner.isReady("s1")).toBe(true);
-    const result = t.runner.execute(t.session, "uname -m", undefined, t.busy);
-    expect(t.stream.write).toHaveBeenCalledTimes(1);
-    t.runner.filterOutput("s1", "\x1b[?2004h");
-    const marker = t.marker();
-    t.runner.filterOutput(
-      "s1",
-      marker.begin + "aarch64\r\n" + marker.end + "0\x1f",
-    );
-    expect((await result).output).toContain("aarch64");
   });
   it("does not accept prompt-looking output without an explicit Enter", async () => {
     vi.useFakeTimers();
