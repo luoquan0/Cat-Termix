@@ -328,20 +328,29 @@ export class AgentStore {
     );
   }
 
-  async read(): Promise<AgentState> {
+  private async readState(): Promise<{
+    data: AgentState;
+    needsCleanup: boolean;
+  }> {
     try {
       const stored = await this.statePersistence.load();
-      if (!stored || typeof stored !== "object") return blank();
+      if (!stored || typeof stored !== "object") {
+        return { data: blank(), needsCleanup: false };
+      }
       const value = structuredClone(stored as AgentState);
+      const allDevices = value.devices ?? [];
+      const devices = allDevices.filter((device) => !device.revokedAt);
       return {
-        ...blank(),
-        ...value,
-        // Old revoked rows are no longer exposed and are pruned on the next write.
-        devices: (value.devices ?? []).filter((device) => !device.revokedAt),
-        requests: value.requests ?? [],
-        nonces: value.nonces ?? {},
-        idempotency: value.idempotency ?? {},
-        transport: value.transport ?? blank().transport,
+        data: {
+          ...blank(),
+          ...value,
+          devices,
+          requests: value.requests ?? [],
+          nonces: value.nonces ?? {},
+          idempotency: value.idempotency ?? {},
+          transport: value.transport ?? blank().transport,
+        },
+        needsCleanup: devices.length !== allDevices.length,
       };
     } catch (failure) {
       this.ctx.log?.error(
@@ -355,6 +364,10 @@ export class AgentStore {
         failure,
       );
     }
+  }
+
+  async read(): Promise<AgentState> {
+    return (await this.readState()).data;
   }
 
   private async consumeNonce(
@@ -414,7 +427,6 @@ export class AgentStore {
         if (started) return;
         cancelled = true;
         this.queueWaitTimeouts += 1;
-        releasePending();
         rejectQueueTimeout(
           new AgentError(
             503,
@@ -431,7 +443,10 @@ export class AgentStore {
     });
 
     const operation = this.queue.then(async (): Promise<T | undefined> => {
-      if (cancelled) return undefined;
+      if (cancelled) {
+        releasePending();
+        return undefined;
+      }
       started = true;
       if (queueTimer) clearTimeout(queueTimer);
       this.activeUpdates += 1;
@@ -457,8 +472,9 @@ export class AgentStore {
       }, AGENT_STORE_OPERATION_TIMEOUT_MS);
 
       try {
-        const data = await this.read();
-        let forcePersist = false;
+        const loaded = await this.readState();
+        const data = loaded.data;
+        let forcePersist = loaded.needsCleanup;
         const legacyNonces = data.nonces ?? {};
         if (Object.keys(legacyNonces).length > 0) {
           try {
@@ -603,7 +619,11 @@ export class AgentStore {
       )
         return fail(401, "DEVICE_NOT_AUTHORIZED", "设备未授权或已撤销");
       const proof = verifyDetached(req, device.publicKey, body);
-      await this.consumeNonce("device:" + device.id, proof.nonce, proof.timestamp);
+      await this.consumeNonce(
+        "device:" + device.id,
+        proof.nonce,
+        proof.timestamp,
+      );
       const lastUsedAt = device.lastUsedAt ? Date.parse(device.lastUsedAt) : 0;
       if (!Number.isFinite(lastUsedAt) || Date.now() - lastUsedAt >= 60_000) {
         device.lastUsedAt = new Date().toISOString();
@@ -670,8 +690,6 @@ export class AgentStore {
       if (!device) return fail(404, "DEVICE_NOT_FOUND", "设备不存在");
       data.devices = data.devices.filter((row) => row.id !== id);
       data.requests = data.requests.filter((row) => row.deviceId !== id);
-      for (const key of Object.keys(data.nonces))
-        if (key.startsWith("device:" + id + ":")) delete data.nonces[key];
       for (const key of Object.keys(data.idempotency))
         if (key.startsWith(id + ":")) delete data.idempotency[key];
     });
@@ -751,7 +769,6 @@ export class AgentStore {
     return result;
   }
 }
-
 
 const TRUSTED_RANGES: Array<[string, number]> = [
   ["10.0.0.0", 8],

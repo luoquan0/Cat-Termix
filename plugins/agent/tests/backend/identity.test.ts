@@ -215,7 +215,11 @@ describe("Local Agent state queue protection", () => {
     expect((await store.read()).nonces).toEqual({});
     expect(await ctx.kv.get("agent-v2-state-manifest")).toBeTruthy();
     expect(
-      await new AgentNonceStore(ctx).consume("device:device-a", nonce, timestamp),
+      await new AgentNonceStore(ctx).consume(
+        "device:device-a",
+        nonce,
+        timestamp,
+      ),
     ).toBe("replayed");
     await expect(ctx.kv.get("agent-v1-state")).resolves.toMatchObject({
       nonces: { [legacyKey]: timestamp + 600_000 },

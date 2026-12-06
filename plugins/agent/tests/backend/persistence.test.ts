@@ -94,7 +94,6 @@ describe("Agent record storage across database backends", () => {
   });
 });
 
-
 describe("Agent identity state persistence", () => {
   it("stores state larger than MySQL TEXT in verified copy-on-write chunks", async () => {
     const f = fixture();
@@ -144,11 +143,17 @@ describe("Agent nonce replay buckets", () => {
     const timestamp = Date.now();
     const first = randomBytes(18).toString("base64url");
 
-    expect(await store.consume("device:test", first, timestamp)).toBe("consumed");
-    expect(await store.consume("device:test", first, timestamp)).toBe("replayed");
+    expect(await store.consume("device:test", first, timestamp)).toBe(
+      "consumed",
+    );
+    expect(await store.consume("device:test", first, timestamp)).toBe(
+      "replayed",
+    );
     for (let index = 1; index < 10_000; index++) {
       const nonce = randomBytes(18).toString("base64url");
-      expect(await store.consume("device:test", nonce, timestamp)).toBe("consumed");
+      expect(await store.consume("device:test", nonce, timestamp)).toBe(
+        "consumed",
+      );
     }
 
     expect(store.getMetrics().activeNonces).toBe(10_000);
@@ -165,9 +170,9 @@ describe("Agent nonce replay buckets", () => {
     );
     expect(buckets.length).toBeLessThanOrEqual(32);
     for (const key of buckets) {
-      expect(Buffer.byteLength(JSON.stringify(f.data.get(key)), "utf8")).toBeLessThan(
-        65_536,
-      );
+      expect(
+        Buffer.byteLength(JSON.stringify(f.data.get(key)), "utf8"),
+      ).toBeLessThan(65_536);
     }
   });
 
@@ -179,8 +184,32 @@ describe("Agent nonce replay buckets", () => {
     await store.migrateLegacy({
       ["device:device-a:" + nonce]: timestamp + 600_000,
     });
-    expect(
-      await store.consume("device:device-a", nonce, timestamp),
-    ).toBe("replayed");
+    expect(await store.consume("device:device-a", nonce, timestamp)).toBe(
+      "replayed",
+    );
+  });
+});
+
+
+describe("Agent state rollback compatibility", () => {
+  it("prefers a changed legacy snapshot after an older build runs during rollback", async () => {
+    const f = fixture();
+    const create = () =>
+      new AgentStatePersistence<{ id: string; output: string }>(
+        f.ctx,
+        "agent-v1-state",
+        "agent-v2-state-manifest",
+        "agent-v2-state-chunk",
+      );
+    const original = { id: "state", output: "before rollback" };
+    f.data.set("agent-v1-state", original);
+
+    const first = create();
+    expect(await first.load()).toEqual(original);
+    await first.save({ id: "state", output: "v30 state" });
+
+    const rolledBack = { id: "state", output: "changed by older build" };
+    f.data.set("agent-v1-state", rolledBack);
+    expect(await create().load()).toEqual(rolledBack);
   });
 });

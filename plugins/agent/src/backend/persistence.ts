@@ -176,7 +176,6 @@ export class AgentRecordCollection<T extends { id: string }> {
   }
 }
 
-
 const AGENT_STATE_CHUNK_BYTES = 40 * 1024;
 const AGENT_STATE_MAX_BYTES = 8 * 1024 * 1024;
 const AGENT_STATE_MAX_CHUNKS = 256;
@@ -186,6 +185,7 @@ type AgentStateManifest = {
   generation: string;
   chunks: number;
   digest: string;
+  legacyDigest?: string | null;
   inline?: string;
 };
 
@@ -198,6 +198,7 @@ type AgentStateManifest = {
  */
 export class AgentStatePersistence<T> {
   private currentManifest: AgentStateManifest | null = null;
+  private legacyDigest: string | null = null;
   private cleanupAttempted = false;
 
   constructor(
@@ -212,11 +213,27 @@ export class AgentStatePersistence<T> {
     if (raw === null || raw === undefined) {
       this.currentManifest = null;
       const legacy = await this.ctx.kv.get(this.legacyKey);
+      this.legacyDigest = this.digestLegacy(legacy);
       await this.cleanupOrphans(null);
       return legacy === null || legacy === undefined ? null : (legacy as T);
     }
 
     const manifest = this.parseManifest(raw);
+    const legacy = await this.ctx.kv.get(this.legacyKey);
+    const currentLegacyDigest = this.digestLegacy(legacy);
+    const legacyChanged =
+      manifest.legacyDigest !== undefined &&
+      manifest.legacyDigest !== currentLegacyDigest;
+    this.currentManifest = manifest;
+    this.legacyDigest = currentLegacyDigest;
+
+    // If an older build ran during rollback, its writes only reach v1. Prefer
+    // that changed v1 snapshot, then write a fresh v2 generation on next update.
+    if (legacyChanged) {
+      await this.cleanupOrphans(manifest.generation);
+      return legacy === null || legacy === undefined ? null : (legacy as T);
+    }
+
     let compressed: Buffer;
     if (typeof manifest.inline === "string") {
       compressed = Buffer.from(manifest.inline, "base64");
@@ -245,7 +262,6 @@ export class AgentStatePersistence<T> {
       maxOutputLength: AGENT_STATE_MAX_BYTES,
     });
     const value = JSON.parse(decoded.toString("utf8")) as T;
-    this.currentManifest = manifest;
     await this.cleanupOrphans(manifest.generation);
     return value;
   }
@@ -272,6 +288,7 @@ export class AgentStatePersistence<T> {
         generation,
         chunks: 0,
         digest: hash(compressed),
+        legacyDigest: this.legacyDigest,
         inline: compressed.toString("base64"),
       };
     } else {
@@ -295,6 +312,7 @@ export class AgentStatePersistence<T> {
         generation,
         chunks,
         digest: hash(compressed),
+        legacyDigest: this.legacyDigest,
       };
     }
 
@@ -325,16 +343,31 @@ export class AgentStatePersistence<T> {
       (value.chunks ?? -1) < 0 ||
       (value.chunks ?? AGENT_STATE_MAX_CHUNKS + 1) > AGENT_STATE_MAX_CHUNKS ||
       typeof value.digest !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.digest)
+      !/^[a-f0-9]{64}$/.test(value.digest) ||
+      (value.legacyDigest !== undefined &&
+        value.legacyDigest !== null &&
+        (typeof value.legacyDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(value.legacyDigest)))
     ) {
       throw new Error("Invalid Agent state manifest");
     }
     if (typeof value.inline === "string") {
-      if (value.chunks !== 0) throw new Error("Invalid inline Agent state manifest");
+      if (value.chunks !== 0) {
+        throw new Error("Invalid inline Agent state manifest");
+      }
     } else if ((value.chunks ?? 0) < 1) {
       throw new Error("Agent state manifest has no data");
     }
     return value as AgentStateManifest;
+  }
+
+  private digestLegacy(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    const serialized = JSON.stringify(value);
+    if (typeof serialized !== "string") {
+      throw new Error("Legacy Agent state is not serializable");
+    }
+    return hash(Buffer.from(serialized, "utf8"));
   }
 
   private chunkKey(generation: string, index: number): string {
@@ -349,15 +382,15 @@ export class AgentStatePersistence<T> {
     }
   }
 
-  private async cleanupOrphans(currentGeneration: string | null): Promise<void> {
+  private async cleanupOrphans(
+    currentGeneration: string | null,
+  ): Promise<void> {
     if (this.cleanupAttempted || typeof this.ctx.kv.list !== "function") return;
     this.cleanupAttempted = true;
     try {
       const keys = await this.ctx.kv.list();
       const prefix = this.chunkPrefix + ":";
-      const keep = currentGeneration
-        ? prefix + currentGeneration + ":"
-        : "";
+      const keep = currentGeneration ? prefix + currentGeneration + ":" : "";
       for (const key of keys) {
         if (!key.startsWith(prefix)) continue;
         if (currentGeneration && key.startsWith(keep)) continue;
@@ -472,17 +505,28 @@ export class AgentNonceStore {
       throw new Error("Legacy Agent nonce state exceeds the active nonce limit");
     }
 
+    await this.ensureActiveCount(now);
+    const merged: Array<[string, Record<string, number>]> = [];
+    let added = 0;
     for (const [key, additions] of groups) {
       const entries = this.parseBucket(await this.ctx.kv.get(key), key);
       for (const [id, expiry] of Object.entries(entries)) {
         if (expiry <= now) delete entries[id];
       }
       for (const [id, expiry] of Object.entries(additions)) {
+        if (entries[id] === undefined) added++;
         entries[id] = Math.max(entries[id] ?? 0, expiry);
       }
       if (Object.keys(entries).length > MAX_NONCES_PER_BUCKET_SHARD) {
         throw new Error("Legacy Agent nonce bucket exceeds its safe size");
       }
+      merged.push([key, entries]);
+    }
+
+    if ((this.activeCount ?? 0) + added > MAX_ACTIVE_NONCES) {
+      throw new Error("Migrated Agent nonce state exceeds the active nonce limit");
+    }
+    for (const [key, entries] of merged) {
       try {
         await this.ctx.kv.set(key, entries);
       } catch (failure) {
@@ -490,7 +534,7 @@ export class AgentNonceStore {
         throw failure;
       }
     }
-    this.activeCount = null;
+    this.activeCount = (this.activeCount ?? 0) + added;
   }
 
   private bucketKey(bucket: number, shard: number): string {
@@ -548,7 +592,9 @@ export class AgentNonceStore {
         const bucket = Number(key.split(":")[1]);
         if ((bucket + 1) * NONCE_BUCKET_MS + NONCE_TTL_MS > now) continue;
         const entries = this.parseBucket(await this.ctx.kv.get(key), key);
-        const active = Object.values(entries).filter((expiry) => expiry > now).length;
+        const active = Object.values(entries).filter(
+          (expiry) => expiry > now,
+        ).length;
         const deleted = await this.ctx.kv.delete(key);
         if (deleted && this.activeCount !== null) {
           this.activeCount = Math.max(0, this.activeCount - active);
