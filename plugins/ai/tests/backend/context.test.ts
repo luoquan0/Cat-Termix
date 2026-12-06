@@ -33,6 +33,16 @@ describe("buildSystemPrompt", () => {
     );
   });
 
+  it("describes automatic initial prompt detection in shared terminal mode", () => {
+    const prompt = buildSystemPrompt({
+      ...BASE,
+      executionMode: "shared",
+    });
+    expect(prompt).toContain("up to five seconds for the initial shell prompt");
+    expect(prompt).toContain("stable host-qualified prompt for non-Readline shells");
+    expect(prompt).toContain("never sends a synthetic Enter");
+  });
+
   it("pluralises the host count", () => {
     expect(buildSystemPrompt({ ...BASE, hostCount: 1 })).toContain("1 host ");
     expect(buildSystemPrompt({ ...BASE, hostCount: 2 })).toContain("2 hosts");
