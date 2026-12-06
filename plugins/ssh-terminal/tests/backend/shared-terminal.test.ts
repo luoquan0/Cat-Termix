@@ -59,10 +59,7 @@ describe("shared PTY execution", () => {
   it("does not accept prompt-looking output without an explicit Enter", async () => {
     vi.useFakeTimers();
     const t = setup();
-    t.runner.filterOutput(
-      "s1",
-      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
-    );
+    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
     await vi.advanceTimersByTimeAsync(250);
     expect(t.runner.isReady("s1")).toBe(false);
   });
@@ -70,17 +67,11 @@ describe("shared PTY execution", () => {
     vi.useFakeTimers();
     const t = setup();
     t.runner.input("s1", "uname -a\r");
-    t.runner.filterOutput(
-      "s1",
-      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
-    );
+    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
     await vi.advanceTimersByTimeAsync(250);
     expect(t.runner.isReady("s1")).toBe(false);
     t.runner.input("s1", "\r");
-    t.runner.filterOutput(
-      "s1",
-      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
-    );
+    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
     await vi.advanceTimersByTimeAsync(200);
     expect(t.runner.isReady("s1")).toBe(true);
   });
@@ -96,10 +87,7 @@ describe("shared PTY execution", () => {
     vi.useFakeTimers();
     const t = setup();
     t.runner.input("s1", "\r");
-    t.runner.filterOutput(
-      "s1",
-      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
-    );
+    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
     await vi.advanceTimersByTimeAsync(200);
     const pending = t.runner.execute(t.session, "uname -m", undefined, t.busy);
     const marker = t.marker();
