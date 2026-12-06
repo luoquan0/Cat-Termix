@@ -40,7 +40,9 @@ describe("buildSystemPrompt", () => {
         ...BASE,
         executionMode: "shared",
       });
-      expect(prompt).toContain("up to five seconds for the initial shell prompt");
+      expect(prompt).toContain(
+        "up to five seconds for the initial shell prompt",
+      );
       expect(prompt).toContain(
         "stable host-qualified prompt for non-Readline shells",
       );
