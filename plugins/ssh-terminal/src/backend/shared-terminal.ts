@@ -128,15 +128,17 @@ export class SharedTerminalRunner {
       return Promise.resolve(false);
     return new Promise((resolve) => {
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let check: () => void = () => {};
       const finish = () => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
         s.readyWaiters.delete(check);
         resolve(this.states.get(id) === s && this.isReady(id));
       };
-      const check = () => {
+      check = () => {
         if (
           this.states.get(id) !== s ||
           this.isReady(id) ||
@@ -148,10 +150,9 @@ export class SharedTerminalRunner {
         )
           finish();
       };
-      const onAbort = () => finish();
-      const timer = setTimeout(finish, INITIAL_PROMPT_WAIT_MS);
+      timer = setTimeout(finish, INITIAL_PROMPT_WAIT_MS);
       s.readyWaiters.add(check);
-      signal?.addEventListener("abort", onAbort, { once: true });
+      signal?.addEventListener("abort", finish, { once: true });
       check();
     });
   }
