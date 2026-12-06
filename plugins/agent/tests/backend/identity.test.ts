@@ -501,6 +501,49 @@ describe("v12 editable and removable device grants", () => {
     });
   });
 
+  it("authenticates and migrates a nearly full legacy store without pairing again", async () => {
+    const { ctx, store, keys, device } = await paired();
+    const state = await store.read();
+    state.devices[0].lastUsedAt = new Date().toISOString();
+    const cacheKey = device.id + ":cached";
+    state.idempotency[cacheKey] = {
+      hash: "original",
+      data: "",
+      until: Date.now() + 60_000,
+    };
+    const remaining = 65_500 - Buffer.byteLength(JSON.stringify(state), "utf8");
+    const payload = randomBytes(remaining).toString("base64").slice(0, remaining);
+    state.idempotency[cacheKey].data = payload;
+    await ctx.kv.set("agent-v1-state", state);
+    const nonce = randomBytes(18).toString("base64url");
+    const legacyNext = structuredClone(state);
+    legacyNext.nonces["device:" + device.id + ":" + nonce] =
+      Date.now() + 600_000;
+    await expect(ctx.kv.set("agent-v1-state", legacyNext)).rejects.toThrow(
+      "Data too long",
+    );
+
+    const migrated = new AgentStore(ctx);
+    const signed = signedRequest(
+      "/agent/v1/servers",
+      keys.privateKey,
+      device.id,
+      Buffer.alloc(0),
+      nonce,
+    );
+    expect(await migrated.authenticate(signed, Buffer.alloc(0))).toMatchObject({
+      id: device.id,
+    });
+    expect(await ctx.kv.get("agent-v1-state")).toMatchObject({
+      format: "agent-state-v2",
+    });
+    const restored = new AgentStore(ctx);
+    expect((await restored.read()).idempotency[cacheKey].data).toBe(payload);
+    await expect(
+      restored.authenticate(signed, Buffer.alloc(0)),
+    ).rejects.toMatchObject({ code: "DEVICE_REQUEST_REPLAYED" });
+  });
+
   it("does not leave old device grants readable by a downgraded binary", async () => {
     const { ctx, store, device } = await paired();
     const current = await store.read();

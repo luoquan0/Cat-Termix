@@ -205,6 +205,10 @@ export class AgentStatePersistence<T> {
     private readonly chunkPrefix = "agent-v2-state-chunk",
   ) {}
 
+  get requiresMigration(): boolean {
+    return this.currentManifest === null;
+  }
+
   async load(): Promise<T | null> {
     const raw = await this.ctx.kv.get(this.stateKey);
     if (raw === null || raw === undefined) {

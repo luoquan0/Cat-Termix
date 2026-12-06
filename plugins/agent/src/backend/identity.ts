@@ -501,7 +501,8 @@ export class AgentStore {
     return this.enqueue(async () => {
       const loaded = await this.readState();
       const data = loaded.data;
-      let forcePersist = loaded.needsCleanup;
+      let forcePersist =
+        loaded.needsCleanup || this.statePersistence.requiresMigration;
       const legacyNonces = data.nonces ?? {};
       if (Object.keys(legacyNonces).length > 0) {
         try {
