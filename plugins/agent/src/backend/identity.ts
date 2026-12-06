@@ -367,7 +367,7 @@ export class AgentStore {
   }
 
   async read(): Promise<AgentState> {
-    return (await this.readState()).data;
+    return this.enqueue(async () => (await this.readState()).data);
   }
 
   private async consumeNonce(
@@ -395,7 +395,7 @@ export class AgentStore {
     }
   }
 
-  async update<T>(run: (data: AgentState) => T | Promise<T>): Promise<T> {
+  private async enqueue<T>(run: () => Promise<T>): Promise<T> {
     if (this.pendingUpdates >= MAX_PENDING_AGENT_UPDATES) {
       this.ctx.log?.warn(
         "Local Agent state queue is full (depth=" + this.pendingUpdates + ")",
@@ -472,55 +472,7 @@ export class AgentStore {
       }, AGENT_STORE_OPERATION_TIMEOUT_MS);
 
       try {
-        const loaded = await this.readState();
-        const data = loaded.data;
-        let forcePersist = loaded.needsCleanup;
-        const legacyNonces = data.nonces ?? {};
-        if (Object.keys(legacyNonces).length > 0) {
-          try {
-            await this.nonceStore.migrateLegacy(legacyNonces);
-          } catch (failure) {
-            this.recordWriteFailure("legacy nonce migration", failure);
-            throw new AgentError(
-              503,
-              "AGENT_STORE_WRITE_FAILED",
-              "Agent 状态存储暂时不可用，请稍后重试",
-              failure,
-            );
-          }
-          data.nonces = {};
-          forcePersist = true;
-        }
-
-        const now = Date.now();
-        const requestCount = data.requests.length;
-        data.requests = data.requests.filter(
-          (item) => Date.parse(item.expiresAt) + 86_400_000 > now,
-        );
-        if (data.requests.length !== requestCount) forcePersist = true;
-        for (const [key, entry] of Object.entries(data.idempotency)) {
-          if (entry.until < now) {
-            delete data.idempotency[key];
-            forcePersist = true;
-          }
-        }
-
-        const before = JSON.stringify(data);
-        const result = await run(data);
-        if (forcePersist || JSON.stringify(data) !== before) {
-          try {
-            await this.statePersistence.save(data);
-          } catch (failure) {
-            this.recordWriteFailure("state persistence", failure);
-            throw new AgentError(
-              503,
-              "AGENT_STORE_WRITE_FAILED",
-              "Agent 状态存储暂时不可用，请稍后重试",
-              failure,
-            );
-          }
-        }
-        return result;
+        return await run();
       } finally {
         this.activeUpdates -= 1;
         releasePending();
@@ -545,6 +497,60 @@ export class AgentStore {
       if (operationTimer) clearTimeout(operationTimer);
     }
   }
+  async update<T>(run: (data: AgentState) => T | Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const loaded = await this.readState();
+      const data = loaded.data;
+      let forcePersist = loaded.needsCleanup;
+      const legacyNonces = data.nonces ?? {};
+      if (Object.keys(legacyNonces).length > 0) {
+        try {
+          await this.nonceStore.migrateLegacy(legacyNonces);
+        } catch (failure) {
+          this.recordWriteFailure("legacy nonce migration", failure);
+          throw new AgentError(
+            503,
+            "AGENT_STORE_WRITE_FAILED",
+            "Agent 状态存储暂时不可用，请稍后重试",
+            failure,
+          );
+        }
+        data.nonces = {};
+        forcePersist = true;
+      }
+
+      const now = Date.now();
+      const requestCount = data.requests.length;
+      data.requests = data.requests.filter(
+        (item) => Date.parse(item.expiresAt) + 86_400_000 > now,
+      );
+      if (data.requests.length !== requestCount) forcePersist = true;
+      for (const [key, entry] of Object.entries(data.idempotency)) {
+        if (entry.until < now) {
+          delete data.idempotency[key];
+          forcePersist = true;
+        }
+      }
+
+      const before = JSON.stringify(data);
+      const result = await run(data);
+      if (forcePersist || JSON.stringify(data) !== before) {
+        try {
+          await this.statePersistence.save(data);
+        } catch (failure) {
+          this.recordWriteFailure("state persistence", failure);
+          throw new AgentError(
+            503,
+            "AGENT_STORE_WRITE_FAILED",
+            "Agent 状态存储暂时不可用，请稍后重试",
+            failure,
+          );
+        }
+      }
+      return result;
+    });
+  }
+
   async createRequest(deviceName: unknown, rawPublicKey: unknown) {
     if (
       typeof deviceName !== "string" ||

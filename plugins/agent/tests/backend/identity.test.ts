@@ -213,7 +213,9 @@ describe("Local Agent state queue protection", () => {
     });
 
     expect((await store.read()).nonces).toEqual({});
-    expect(await ctx.kv.get("agent-v2-state-manifest")).toBeTruthy();
+    expect(await ctx.kv.get("agent-v1-state")).toMatchObject({
+      format: "agent-state-v2",
+    });
     expect(
       await new AgentNonceStore(ctx).consume(
         "device:device-a",
@@ -221,9 +223,8 @@ describe("Local Agent state queue protection", () => {
         timestamp,
       ),
     ).toBe("replayed");
-    await expect(ctx.kv.get("agent-v1-state")).resolves.toMatchObject({
-      nonces: { [legacyKey]: timestamp + 600_000 },
-    });
+    const restored = new AgentStore(ctx);
+    expect((await restored.read()).transport.allowHttp).toBe(true);
   });
   it("preserves the queue after a storage write failure and exposes its cause", async () => {
     const ctx = fakeContext();
@@ -231,7 +232,7 @@ describe("Local Agent state queue protection", () => {
     const originalSet = ctx.kv.set.bind(ctx.kv);
     let failNext = true;
     ctx.kv.set = async (key, value) => {
-      if (key === "agent-v2-state-manifest" && failNext) {
+      if (key === "agent-v1-state" && failNext) {
         failNext = false;
         throw new Error("disk is full");
       }
@@ -489,8 +490,33 @@ describe("v12 editable and removable device grants", () => {
     const { ctx, store, device } = await paired();
     const state = structuredClone(await store.read());
     state.devices[0] = { ...device, revokedAt: new Date().toISOString() };
+    // Seed the legacy format and verify cleanup in the migrated store.
     await ctx.kv.set("agent-v1-state", state);
-    expect((await store.read()).devices).toEqual([]);
+    const migrated = new AgentStore(ctx);
+    expect((await migrated.read()).devices).toEqual([]);
+    await migrated.update(() => undefined);
+    expect((await new AgentStore(ctx).read()).devices).toEqual([]);
+    expect(await ctx.kv.get("agent-v1-state")).toMatchObject({
+      format: "agent-state-v2",
+    });
+  });
+
+  it("does not leave old device grants readable by a downgraded binary", async () => {
+    const { ctx, store, device } = await paired();
+    const current = await store.read();
+    await ctx.kv.set("agent-v1-state", current);
+    const migrated = new AgentStore(ctx);
+    await migrated.revoke("u1", device.id);
+    const raw = (await ctx.kv.get("agent-v1-state")) as {
+      devices?: unknown[];
+      requests?: unknown[];
+      transport?: unknown;
+    };
+    // v29 reads top-level grants and transport with empty defaults.
+    expect(raw.devices ?? []).toEqual([]);
+    expect(raw.requests ?? []).toEqual([]);
+    expect(raw.transport).toBeUndefined();
+    expect((await new AgentStore(ctx).read()).devices).toEqual([]);
   });
 
   it("allows a safely denied request to succeed after permissions are edited without a false 409", async () => {

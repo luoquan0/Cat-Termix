@@ -181,11 +181,10 @@ const AGENT_STATE_MAX_BYTES = 8 * 1024 * 1024;
 const AGENT_STATE_MAX_CHUNKS = 256;
 
 type AgentStateManifest = {
-  version: 1;
+  format: "agent-state-v2";
   generation: string;
   chunks: number;
   digest: string;
-  legacyDigest?: string | null;
   inline?: string;
 };
 
@@ -193,48 +192,39 @@ type AgentStateManifest = {
  * The v1 Agent identity object could grow beyond both the SDK's 256 KiB KV
  * limit and MySQL's 64 KiB TEXT column. Keep small compressed states inline;
  * use copy-on-write 40 KiB chunks for larger states and commit the manifest
- * only after every chunk is durable. The legacy key is deliberately retained
- * for rollback to versions that still read agent-v1-state.
+ * only after every chunk is durable. Commit to the original identity key so
+ * older binaries cannot restore stale authorizations from a second key.
  */
 export class AgentStatePersistence<T> {
   private currentManifest: AgentStateManifest | null = null;
-  private legacyDigest: string | null = null;
-  private legacySnapshot: unknown = null;
-  private legacyLoaded = false;
   private cleanupAttempted = false;
 
   constructor(
     private readonly ctx: PluginContext,
-    private readonly legacyKey = "agent-v1-state",
-    private readonly manifestKey = "agent-v2-state-manifest",
+    private readonly stateKey = "agent-v1-state",
     private readonly chunkPrefix = "agent-v2-state-chunk",
   ) {}
 
   async load(): Promise<T | null> {
-    const raw = await this.ctx.kv.get(this.manifestKey);
+    const raw = await this.ctx.kv.get(this.stateKey);
     if (raw === null || raw === undefined) {
       this.currentManifest = null;
-      const legacy = await this.getLegacySnapshot();
+      if ((await this.ctx.kv.list()).includes(this.stateKey)) {
+        throw new Error("Agent identity state is unreadable");
+      }
       await this.cleanupOrphans(null);
-      return legacy === null || legacy === undefined ? null : (legacy as T);
+      return null;
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("Invalid Agent identity state");
+    }
+    if (!("format" in raw)) {
+      this.currentManifest = null;
+      await this.cleanupOrphans(null);
+      return raw as T;
     }
 
     const manifest = this.parseManifest(raw);
-    const legacy = await this.getLegacySnapshot();
-    const currentLegacyDigest = this.legacyDigest;
-    const legacyChanged =
-      manifest.legacyDigest !== undefined &&
-      manifest.legacyDigest !== currentLegacyDigest;
-    this.currentManifest = manifest;
-    this.legacyDigest = currentLegacyDigest;
-
-    // If an older build ran during rollback, its writes only reach v1. Prefer
-    // that changed v1 snapshot, then write a fresh v2 generation on next update.
-    if (legacyChanged) {
-      await this.cleanupOrphans(manifest.generation);
-      return legacy === null || legacy === undefined ? null : (legacy as T);
-    }
-
     let compressed: Buffer;
     if (typeof manifest.inline === "string") {
       compressed = Buffer.from(manifest.inline, "base64");
@@ -263,6 +253,7 @@ export class AgentStatePersistence<T> {
       maxOutputLength: AGENT_STATE_MAX_BYTES,
     });
     const value = JSON.parse(decoded.toString("utf8")) as T;
+    this.currentManifest = manifest;
     await this.cleanupOrphans(manifest.generation);
     return value;
   }
@@ -280,24 +271,21 @@ export class AgentStatePersistence<T> {
     if (compressed.length > AGENT_STATE_MAX_BYTES) {
       throw new Error("Compressed Agent state exceeds maximum safe size");
     }
-
     const generation = randomUUID();
-    let next: AgentStateManifest;
-    if (compressed.length <= AGENT_STATE_CHUNK_BYTES) {
-      next = {
-        version: 1,
-        generation,
-        chunks: 0,
-        digest: hash(compressed),
-        legacyDigest: this.legacyDigest,
-        inline: compressed.toString("base64"),
-      };
-    } else {
-      const chunks = Math.ceil(compressed.length / AGENT_STATE_CHUNK_BYTES);
-      if (chunks > AGENT_STATE_MAX_CHUNKS) {
-        throw new Error("Agent state requires too many storage chunks");
-      }
-      for (let index = 0; index < chunks; index++) {
+    const next: AgentStateManifest = {
+      format: "agent-state-v2",
+      generation,
+      chunks:
+        compressed.length <= AGENT_STATE_CHUNK_BYTES
+          ? 0
+          : Math.ceil(compressed.length / AGENT_STATE_CHUNK_BYTES),
+      digest: hash(compressed),
+    };
+    if (next.chunks === 0) {
+      next.inline = compressed.toString("base64");
+    }
+    try {
+      for (let index = 0; index < next.chunks; index++) {
         await this.ctx.kv.set(
           this.chunkKey(generation, index),
           compressed
@@ -308,25 +296,16 @@ export class AgentStatePersistence<T> {
             .toString("base64"),
         );
       }
-      next = {
-        version: 1,
-        generation,
-        chunks,
-        digest: hash(compressed),
-        legacyDigest: this.legacyDigest,
-      };
+      await this.ctx.kv.set(this.stateKey, next);
+    } catch (failure) {
+      // Read the actual pointer before cleanup after an uncertain commit.
+      this.cleanupAttempted = false;
+      throw failure;
     }
 
     const previous = this.currentManifest;
-    // The pointer is the commit point. Never delete the previous generation
-    // before this write succeeds; a failed write may have an uncertain result.
-    await this.ctx.kv.set(this.manifestKey, next);
     this.currentManifest = next;
-    if (
-      previous &&
-      previous.chunks > 0 &&
-      previous.generation !== next.generation
-    ) {
+    if (previous && previous.chunks > 0) {
       await this.removeChunks(previous.generation, previous.chunks);
     }
   }
@@ -337,18 +316,14 @@ export class AgentStatePersistence<T> {
     }
     const value = raw as Partial<AgentStateManifest>;
     if (
-      value.version !== 1 ||
+      value.format !== "agent-state-v2" ||
       typeof value.generation !== "string" ||
       !/^[0-9a-f-]{36}$/.test(value.generation) ||
       !Number.isInteger(value.chunks) ||
       (value.chunks ?? -1) < 0 ||
       (value.chunks ?? AGENT_STATE_MAX_CHUNKS + 1) > AGENT_STATE_MAX_CHUNKS ||
       typeof value.digest !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.digest) ||
-      (value.legacyDigest !== undefined &&
-        value.legacyDigest !== null &&
-        (typeof value.legacyDigest !== "string" ||
-          !/^[a-f0-9]{64}$/.test(value.legacyDigest)))
+      !/^[a-f0-9]{64}$/.test(value.digest)
     ) {
       throw new Error("Invalid Agent state manifest");
     }
@@ -362,33 +337,17 @@ export class AgentStatePersistence<T> {
     return value as AgentStateManifest;
   }
 
-  private digestLegacy(value: unknown): string | null {
-    if (value === null || value === undefined) return null;
-    const serialized = JSON.stringify(value);
-    if (typeof serialized !== "string") {
-      throw new Error("Legacy Agent state is not serializable");
-    }
-    return hash(Buffer.from(serialized, "utf8"));
-  }
-
-  private async getLegacySnapshot(): Promise<unknown> {
-    if (!this.legacyLoaded) {
-      this.legacySnapshot = await this.ctx.kv.get(this.legacyKey);
-      this.legacyDigest = this.digestLegacy(this.legacySnapshot);
-      this.legacyLoaded = true;
-    }
-    return this.legacySnapshot;
-  }
-
   private chunkKey(generation: string, index: number): string {
     return this.chunkPrefix + ":" + generation + ":" + index;
   }
 
   private async removeChunks(generation: string, count: number): Promise<void> {
     for (let index = 0; index < count; index++) {
-      await this.ctx.kv
-        .delete(this.chunkKey(generation, index))
-        .catch(() => false);
+      try {
+        await this.ctx.kv.delete(this.chunkKey(generation, index));
+      } catch {
+        this.cleanupAttempted = false;
+      }
     }
   }
 
@@ -396,7 +355,6 @@ export class AgentStatePersistence<T> {
     currentGeneration: string | null,
   ): Promise<void> {
     if (this.cleanupAttempted || typeof this.ctx.kv.list !== "function") return;
-    this.cleanupAttempted = true;
     try {
       const keys = await this.ctx.kv.list();
       const prefix = this.chunkPrefix + ":";
@@ -404,8 +362,9 @@ export class AgentStatePersistence<T> {
       for (const key of keys) {
         if (!key.startsWith(prefix)) continue;
         if (currentGeneration && key.startsWith(keep)) continue;
-        await this.ctx.kv.delete(key).catch(() => false);
+        await this.ctx.kv.delete(key);
       }
+      this.cleanupAttempted = true;
     } catch (failure) {
       this.ctx.log?.warn(
         "Local Agent orphan state chunk cleanup failed: " +
@@ -457,7 +416,12 @@ export class AgentNonceStore {
     const shard = Number.parseInt(id.slice(0, 2), 16) % NONCE_SHARDS;
     const key = this.bucketKey(shard);
 
-    await this.ensureActiveCount(now);
+    await this.ensureActiveCount();
+    await this.cleanupExpired(
+      now,
+      (this.activeCount ?? 0) >= MAX_ACTIVE_NONCES,
+    );
+    await this.ensureActiveCount();
     const entries = this.parseBucket(await this.ctx.kv.get(key), key);
     const previous = entries[id];
     if (previous !== undefined && previous > now) return "replayed";
@@ -472,8 +436,7 @@ export class AgentNonceStore {
     const activeAfterPrune = Math.max(0, (this.activeCount ?? 0) - expired);
     if (
       activeAfterPrune >= MAX_ACTIVE_NONCES ||
-      (Object.keys(entries).length >= MAX_NONCES_PER_BUCKET_SHARD &&
-        previous === undefined)
+      Object.keys(entries).length >= MAX_NONCES_PER_BUCKET_SHARD
     ) {
       if (expired > 0) {
         try {
@@ -501,7 +464,6 @@ export class AgentNonceStore {
       throw failure;
     }
     this.activeCount = activeAfterPrune + 1;
-    await this.cleanupExpired(now);
     return "consumed";
   }
 
@@ -522,10 +484,13 @@ export class AgentNonceStore {
     }
 
     if (migrated > MAX_ACTIVE_NONCES) {
-      throw new Error("Legacy Agent nonce state exceeds the active nonce limit");
+      throw new Error(
+        "Legacy Agent nonce state exceeds the active nonce limit",
+      );
     }
 
-    await this.ensureActiveCount(now);
+    await this.cleanupExpired(now, true);
+    await this.ensureActiveCount();
     const merged: Array<[string, Record<string, number>]> = [];
     let expiredTotal = 0;
     let added = 0;
@@ -552,7 +517,9 @@ export class AgentNonceStore {
       (this.activeCount ?? 0) - expiredTotal,
     );
     if (activeAfterPrune + added > MAX_ACTIVE_NONCES) {
-      throw new Error("Migrated Agent nonce state exceeds the active nonce limit");
+      throw new Error(
+        "Migrated Agent nonce state exceeds the active nonce limit",
+      );
     }
     for (const [key, entries] of merged) {
       try {
@@ -602,20 +569,21 @@ export class AgentNonceStore {
     return result;
   }
 
-  private async ensureActiveCount(now: number): Promise<void> {
+  private async ensureActiveCount(): Promise<void> {
     if (this.activeCount !== null) return;
     const keys = await this.ctx.kv.list();
     let count = 0;
     for (const key of keys) {
       if (!this.isBucketKey(key)) continue;
       const entries = this.parseBucket(await this.ctx.kv.get(key), key);
-      count += Object.values(entries).filter((expiry) => expiry > now).length;
+      // Count stored entries until expiration cleanup removes them.
+      count += Object.keys(entries).length;
     }
     this.activeCount = count;
   }
 
-  private async cleanupExpired(now: number): Promise<void> {
-    if (now - this.lastCleanupAt < 60_000) return;
+  private async cleanupExpired(now: number, full: boolean): Promise<void> {
+    if (now - this.lastCleanupAt < (full ? 1_000 : 60_000)) return;
     this.lastCleanupAt = now;
     try {
       const keys = await this.ctx.kv.list();

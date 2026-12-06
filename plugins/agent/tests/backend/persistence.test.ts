@@ -98,12 +98,7 @@ describe("Agent identity state persistence", () => {
   it("stores state larger than MySQL TEXT in verified copy-on-write chunks", async () => {
     const f = fixture();
     const create = () =>
-      new AgentStatePersistence<{ id: string; output: string }>(
-        f.ctx,
-        "agent-v1-state",
-        "agent-v2-state-manifest",
-        "agent-v2-state-chunk",
-      );
+      new AgentStatePersistence<{ id: string; output: string }>(f.ctx);
     const value = {
       id: "state",
       output: randomBytes(200_000).toString("base64"),
@@ -125,12 +120,7 @@ describe("Agent identity state persistence", () => {
     const f = fixture();
     const legacy = { id: "state", output: "legacy" };
     f.data.set("agent-v1-state", legacy);
-    const store = new AgentStatePersistence<typeof legacy>(
-      f.ctx,
-      "agent-v1-state",
-      "agent-v2-state-manifest",
-      "agent-v2-state-chunk",
-    );
+    const store = new AgentStatePersistence<typeof legacy>(f.ctx);
     expect(await store.load()).toEqual(legacy);
     expect(f.data.get("agent-v1-state")).toEqual(legacy);
   });
@@ -149,9 +139,9 @@ describe("Agent nonce replay buckets", () => {
     expect(await store.consume("device:test", first, timestamp)).toBe(
       "replayed",
     );
-    expect(
-      await store.consume("device:test", first, timestamp + 10_000),
-    ).toBe("replayed");
+    expect(await store.consume("device:test", first, timestamp + 10_000)).toBe(
+      "replayed",
+    );
     for (let index = 1; index < 10_000; index++) {
       const nonce = randomBytes(18).toString("base64url");
       expect(await store.consume("device:test", nonce, timestamp)).toBe(
@@ -177,6 +167,16 @@ describe("Agent nonce replay buckets", () => {
         Buffer.byteLength(JSON.stringify(f.data.get(key)), "utf8"),
       ).toBeLessThan(65_536);
     }
+    const later = timestamp + 600_001;
+    expect(
+      await store.consume(
+        "device:test",
+        randomBytes(18).toString("base64url"),
+        later,
+        later,
+      ),
+    ).toBe("consumed");
+    expect(store.getMetrics().activeNonces).toBe(1);
   });
 
   it("migrates legacy nonce keys and continues rejecting their replay", async () => {
@@ -193,26 +193,52 @@ describe("Agent nonce replay buckets", () => {
   });
 });
 
-
-describe("Agent state rollback compatibility", () => {
-  it("prefers a changed legacy snapshot after an older build runs during rollback", async () => {
+describe("Agent state migration safety", () => {
+  it("keeps the committed state after interrupted writes and removes orphans", async () => {
     const f = fixture();
-    const create = () =>
-      new AgentStatePersistence<{ id: string; output: string }>(
-        f.ctx,
-        "agent-v1-state",
-        "agent-v2-state-manifest",
-        "agent-v2-state-chunk",
-      );
-    const original = { id: "state", output: "before rollback" };
+    const create = () => new AgentStatePersistence<Row>(f.ctx);
+    const original = {
+      id: "state",
+      output: randomBytes(100_000).toString("base64"),
+      status: "ready",
+    };
     f.data.set("agent-v1-state", original);
+    const store = create();
+    expect(await store.load()).toEqual(original);
+    const set = f.ctx.kv.set.bind(f.ctx.kv);
+    f.ctx.kv.set = async (key, value) => {
+      if (key === "agent-v1-state") throw new Error("commit failed");
+      await set(key, value);
+    };
+    const next = { ...original, output: randomBytes(300_000).toString("base64") };
+    await expect(store.save(next)).rejects.toThrow("commit failed");
+    expect(await store.load()).toEqual(original);
+    expect([...f.data.keys()]).toEqual(["agent-v1-state"]);
+    f.ctx.kv.set = set;
+    await store.save(next);
+    expect(await create().load()).toEqual(next);
+    const committed = [...f.data.keys()];
+    f.ctx.kv.set = async (key, value) => {
+      await set(key, value);
+      if (key === "agent-v1-state") throw new Error("commit response lost");
+    };
+    await expect(store.save(original)).rejects.toThrow("commit response lost");
+    expect(await store.load()).toEqual(original);
+    expect(f.data.get("agent-v1-state")).toMatchObject({
+      format: "agent-state-v2",
+    });
+    expect(
+      committed
+        .filter((key) => key.startsWith("agent-v2-state-chunk:"))
+        .some((key) => f.data.has(key)),
+    ).toBe(false);
+  });
 
-    const first = create();
-    expect(await first.load()).toEqual(original);
-    await first.save({ id: "state", output: "v30 state" });
-
-    const rolledBack = { id: "state", output: "changed by older build" };
-    f.data.set("agent-v1-state", rolledBack);
-    expect(await create().load()).toEqual(rolledBack);
+  it("never treats unreadable stored state as an empty installation", async () => {
+    const f = fixture();
+    f.data.set("agent-v1-state", null);
+    await expect(new AgentStatePersistence<Row>(f.ctx).load()).rejects.toThrow(
+      "unreadable",
+    );
   });
 });

@@ -34,6 +34,7 @@ function fixture(mode: "slow" | "error") {
         stored.set(key, structuredClone(value));
       }),
       delete: vi.fn(async (key: string) => stored.delete(key)),
+      list: vi.fn(async () => [...stored.keys()]),
     },
   } as unknown as PluginContext;
   return { app, ctx, stored, writes, cleanup, resume, log };

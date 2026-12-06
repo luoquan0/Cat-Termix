@@ -1,26 +1,22 @@
-# CloudSSH Agent state and replay storage
+# CloudSSH Agent identity state and replay storage
 
-## Why the previous store failed
+## Failure mechanism
 
-The previous Agent implementation rewrote devices, enrollment requests, signature nonces, and idempotency results into one agent-v1-state plugin-KV value on every authenticated request. The host enforces a 256 KiB ctx.kv value limit, while the MySQL plugin-storage column is TEXT (64 KiB). A valid state could therefore become permanently unwritable even while the application and local device authentication remained healthy.
+The prior Agent implementation rewrote device grants, enrollment requests, signature nonces and idempotency results into one agent-v1-state plugin KV value on every authenticated request. The host enforces a 256 KiB value limit; the MySQL TEXT column has a smaller 65,535-byte limit. A valid state can grow beyond these limits. This is a reproducible failure mechanism, not a confirmed diagnosis of any particular deployment without its logs.
 
-The previous implementation also retained every active signature nonce in that same object. Authentication traffic made the state larger and forced every request to rewrite it.
+## v30 storage layout
 
-## Storage layout in v30
+- The original agent-v1-state key is the atomic commit point. Legacy objects are read and migrated on a successful update. A small compressed manifest is written inline; larger values use 40 KiB compressed chunks and commit the pointer only after all chunks are durable.
+- All identity reads and writes share the bounded single-process queue, so a reader cannot race deletion of old chunks. Failed or uncertain writes are recovered by reading the actual pointer before cleaning orphans.
+- Nonces use 32 bounded deterministic hash shards; replay protection is not tied to a timestamp bucket. Expired entries are pruned before admission, including when capacity is exhausted. Existing live nonces migrate before the identity manifest is committed.
+- Device grants, transport policy, pending idempotency markers, and successful results are preserved on normal upgrade. lastUsedAt is persisted at most once per minute.
 
-- agent-v2-state-manifest is the commit pointer for the identity state.
-- Small compressed identity states are stored inline in the manifest.
-- Larger states are compressed and written as copy-on-write 40 KiB chunks. The manifest is replaced only after all chunks are durable; the previous generation is cleaned up afterward.
-- agent-v1-state is retained unchanged for rollback compatibility. The v2 manifest stores its digest; if an older build changes the legacy snapshot during rollback, v30 detects that change and imports the rollback state before the next write.
-- Replay nonces are stored separately in agent-nonce-v1:<shard> records. Thirty-two deterministic hash shards keep each MySQL TEXT value bounded and ensure the same nonce is detected even if a timestamp is changed. The active replay window and 10,000-entry safety cap are preserved.
-- Legacy nonce maps are migrated into the new buckets before the v2 state pointer is committed. Re-running an interrupted migration is safe and idempotent, and the global 10,000-entry cap is enforced across partially completed migrations.
-- lastUsedAt is persisted at most once per minute instead of rewriting the identity state on every request.
+## Rollback safety
+
+The manifest intentionally contains no top-level device grants, registration requests, or HTTP transport policy. A downgrade to v29 cannot resurrect stale grants or bypass the new replay store. The old binary sees an empty identity store and must not be used for Agent operations after migration. Re-upgrading restores the committed v30 identity state; any grants created while downgraded are not imported. Take an application data backup before upgrading. Do not restore older authorization data without reviewing/revoking stale grants. This is a forward storage migration, not a transparent identity-format downgrade.
 
 ## Failure handling
 
-- Queue wait is bounded to 10 seconds and a storage operation is reported timed out after 30 seconds.
-- Timed-out work remains serialized until the underlying database operation actually settles; a later request cannot race it.
-- Storage failures retain the underlying cause in server logs and include the signed client request ID in the HTTP 5xx response.
-- /plugin-api/agent/admin/status reports active and queued state updates, timeouts, write failures, and nonce-store capacity metrics.
+Queue wait is limited to 10 seconds, and a storage operation reports a timeout after 30 seconds. Timed-out underlying work remains serialized until it settles. The API retains the request ID and logs the storage error; it does not expose internal error details to clients. Admin status reports queue, timeout, failure and nonce counts.
 
-The new regression tests emulate MySQL's 65,535-byte TEXT limit, exercise state larger than 256 KiB, migrate legacy replay state, and fill the full 10,000-nonce window without exceeding a single-key limit.
+Tests cover the KV limits, migration, replay protection across timestamps, full nonce capacity and expiration, durable write interruption and uncertain commit recovery, and safe rejection of stale legacy grants. Live deployment acceptance remains separate from CI.
