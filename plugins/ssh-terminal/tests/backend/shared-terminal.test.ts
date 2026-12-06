@@ -46,6 +46,67 @@ describe("shared PTY execution", () => {
     ).rejects.toThrow("full-screen terminal application");
     expect(t.stream.write).not.toHaveBeenCalled();
   });
+  it("confirms a BusyBox-style prompt after an explicit Enter", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    expect(t.runner.isReady("s1")).toBe(false);
+    t.runner.input("s1", "\r");
+    t.runner.filterOutput(
+      "s1",
+      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    expect(t.runner.isReady("s1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.runner.isReady("s1")).toBe(true);
+    const result = t.runner.execute(t.session, "uname -m", undefined, t.busy);
+    expect(t.stream.write).toHaveBeenCalledTimes(1);
+    t.runner.filterOutput("s1", "\x1b[?2004h");
+    const marker = t.marker();
+    t.runner.filterOutput(
+      "s1",
+      marker.begin + "aarch64\r\n" + marker.end + "0\x1f",
+    );
+    expect((await result).output).toContain("aarch64");
+  });
+  it("does not accept prompt-looking output without an explicit Enter", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.runner.filterOutput(
+      "s1",
+      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    await vi.advanceTimersByTimeAsync(250);
+    expect(t.runner.isReady("s1")).toBe(false);
+  });
+  it("does not mistake ordinary command output for a shell prompt", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.runner.input("s1", "\r");
+    t.runner.filterOutput("s1", "\r\noperation finished # ");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(t.runner.isReady("s1")).toBe(false);
+  });
+  it("finishes a shared command on a non-Readline shell after its prompt returns", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.runner.input("s1", "\r");
+    t.runner.filterOutput(
+      "s1",
+      "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    const pending = t.runner.execute(t.session, "uname -m", undefined, t.busy);
+    const marker = t.marker();
+    t.runner.filterOutput(
+      "s1",
+      marker.begin + "aarch64\r\n" + marker.end + "0\x1f" +
+        "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    expect(t.runner.isReady("s1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await pending).toEqual({ output: "aarch64\r\n", code: 0 });
+    expect(t.runner.isReady("s1")).toBe(true);
+  });
   it("does not mark an idle prompt busy for cursor navigation or screen redraw keys", () => {
     const t = setup();
     t.ready();
