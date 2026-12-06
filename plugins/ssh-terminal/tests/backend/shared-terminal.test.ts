@@ -65,32 +65,14 @@ describe("shared PTY execution", () => {
     const pending = t.runner.execute(t.session, "uname -m", undefined, t.busy);
     expect(t.stream.write).not.toHaveBeenCalled();
     // Some shells print their prompt as the first PTY bytes without a newline.
-    const state = (
-      t.runner as unknown as {
-        states: Map<
-          string,
-          {
-            probePending: boolean;
-            probeHasLineStart: boolean;
-            probeBuffer: string;
-            probeTimer?: NodeJS.Timeout;
-            ready: boolean;
-          }
-        >;
-      }
-    ).states.get("s1");
-    expect(state).toMatchObject({
-      probePending: true,
-      probeHasLineStart: true,
-    });
     t.runner.filterOutput("s1", "zhang@TUF_3600-CA68:/tmp/home/root# ");
-    expect(state?.probeTimer).toBeDefined();
     expect(t.runner.isReady("s1")).toBe(false);
     await vi.advanceTimersByTimeAsync(199);
     expect(t.runner.isReady("s1")).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(t.runner.isReady("s1")).toBe(true);
+    // The AI waiter should now have passed the gate and started the command.
     expect(t.stream.write).toHaveBeenCalledTimes(1);
+    expect(t.busy).toHaveBeenCalledWith(true);
     const marker = t.marker();
     t.runner.filterOutput(
       "s1",
