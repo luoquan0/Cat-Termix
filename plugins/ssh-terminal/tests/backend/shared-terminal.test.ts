@@ -33,7 +33,7 @@ describe("shared PTY execution", () => {
     const t = setup();
     await expect(
       t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("Readline prompt");
+    ).rejects.toThrow("shell prompt");
     t.ready();
     t.runner.input("s1", "unfinished");
     await expect(
