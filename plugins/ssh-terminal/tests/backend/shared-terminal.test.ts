@@ -46,7 +46,7 @@ describe("shared PTY execution", () => {
     ).rejects.toThrow("full-screen terminal application");
     expect(t.stream.write).not.toHaveBeenCalled();
   });
-  it("confirms a BusyBox-style prompt after an explicit Enter", async () => {
+  it("confirms a BusyBox-style prompt after an explicit Enter", () => {
     vi.useFakeTimers();
     const t = setup();
     expect(t.runner.isReady("s1")).toBe(false);
