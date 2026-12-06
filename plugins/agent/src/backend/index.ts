@@ -125,13 +125,21 @@ function publicError(
   ctx: PluginContext,
 ) {
   void next;
-  const requestId = randomUUID();
+  const suppliedRequestId = req.get("x-request-id") ?? "";
+  const requestId = /^[A-Za-z0-9._:-]{1,128}$/.test(suppliedRequestId)
+    ? suppliedRequestId
+    : randomUUID();
   const status = failure instanceof AgentError ? failure.status : 500;
   if (status >= 500) {
     if (status === 503) res.setHeader("Retry-After", "2");
+    const cause = failure instanceof AgentError ? failure.cause : undefined;
     ctx.log.error(
       `Local Agent API failure ${requestId}: ${req.method} ${req.path}`,
-      failure instanceof Error ? failure : new Error(String(failure)),
+      cause instanceof Error
+        ? cause
+        : failure instanceof Error
+          ? failure
+          : new Error(String(failure)),
     );
   }
   if (res.headersSent) {

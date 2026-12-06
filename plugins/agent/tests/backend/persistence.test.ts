@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@termix/plugin-sdk/backend";
-import { AgentRecordCollection } from "../../src/backend/persistence.js";
+import {
+  AgentNonceStore,
+  AgentRecordCollection,
+  AgentStatePersistence,
+} from "../../src/backend/persistence.js";
 
 type Row = { id: string; output: string; status: string };
 
@@ -19,6 +23,7 @@ function fixture() {
       get: async (key: string) => data.get(key),
       set,
       delete: async (key: string) => data.delete(key),
+      list: async () => [...data.keys()],
     },
   } as unknown as PluginContext;
   const create = () =>
@@ -86,5 +91,96 @@ describe("Agent record storage across database backends", () => {
       ]),
     ).rejects.toThrow("interrupted");
     expect(await f.create().load()).toEqual(previous);
+  });
+});
+
+
+describe("Agent identity state persistence", () => {
+  it("stores state larger than MySQL TEXT in verified copy-on-write chunks", async () => {
+    const f = fixture();
+    const create = () =>
+      new AgentStatePersistence<{ id: string; output: string }>(
+        f.ctx,
+        "agent-v1-state",
+        "agent-v2-state-manifest",
+        "agent-v2-state-chunk",
+      );
+    const value = {
+      id: "state",
+      output: randomBytes(200_000).toString("base64"),
+    };
+
+    await create().save(value);
+    expect(
+      [...f.data.keys()].some((key) => key.startsWith("agent-v2-state-chunk:")),
+    ).toBe(true);
+    expect(await create().load()).toEqual(value);
+    for (const stored of f.data.values()) {
+      expect(Buffer.byteLength(JSON.stringify(stored), "utf8")).toBeLessThan(
+        65_536,
+      );
+    }
+  });
+
+  it("reads the legacy identity key before the first v2 commit", async () => {
+    const f = fixture();
+    const legacy = { id: "state", output: "legacy" };
+    f.data.set("agent-v1-state", legacy);
+    const store = new AgentStatePersistence<typeof legacy>(
+      f.ctx,
+      "agent-v1-state",
+      "agent-v2-state-manifest",
+      "agent-v2-state-chunk",
+    );
+    expect(await store.load()).toEqual(legacy);
+    expect(f.data.get("agent-v1-state")).toEqual(legacy);
+  });
+});
+
+describe("Agent nonce replay buckets", () => {
+  it("keeps 10,000 active nonces in 32 bounded MySQL-compatible buckets", async () => {
+    const f = fixture();
+    const store = new AgentNonceStore(f.ctx);
+    const timestamp = Date.now();
+    const first = randomBytes(18).toString("base64url");
+
+    expect(await store.consume("device:test", first, timestamp)).toBe("consumed");
+    expect(await store.consume("device:test", first, timestamp)).toBe("replayed");
+    for (let index = 1; index < 10_000; index++) {
+      const nonce = randomBytes(18).toString("base64url");
+      expect(await store.consume("device:test", nonce, timestamp)).toBe("consumed");
+    }
+
+    expect(store.getMetrics().activeNonces).toBe(10_000);
+    expect(
+      await store.consume(
+        "device:test",
+        randomBytes(18).toString("base64url"),
+        timestamp,
+      ),
+    ).toBe("full");
+
+    const buckets = [...f.data.keys()].filter((key) =>
+      key.startsWith("agent-nonce-v1:"),
+    );
+    expect(buckets.length).toBeLessThanOrEqual(32);
+    for (const key of buckets) {
+      expect(Buffer.byteLength(JSON.stringify(f.data.get(key)), "utf8")).toBeLessThan(
+        65_536,
+      );
+    }
+  });
+
+  it("migrates legacy nonce keys and continues rejecting their replay", async () => {
+    const f = fixture();
+    const store = new AgentNonceStore(f.ctx);
+    const timestamp = Date.now();
+    const nonce = randomBytes(18).toString("base64url");
+    await store.migrateLegacy({
+      ["device:device-a:" + nonce]: timestamp + 600_000,
+    });
+    expect(
+      await store.consume("device:device-a", nonce, timestamp),
+    ).toBe("replayed");
   });
 });

@@ -7,6 +7,7 @@ import {
 } from "node:crypto";
 import type { Request } from "express";
 import type { PluginContext } from "@termix/plugin-sdk/backend";
+import { AgentNonceStore } from "../../src/backend/persistence.js";
 import {
   AgentStore,
   AgentPreconditionError,
@@ -26,6 +27,8 @@ function fakeContext(): PluginContext {
     kv: {
       get: async (key: string) => state.get(key),
       set: async (key: string, value: unknown) => {
+        const bytes = Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
+        if (bytes > 65_535) throw new Error("Data too long for column value");
         state.set(key, structuredClone(value));
       },
       delete: async (key: string) => state.delete(key),
@@ -163,13 +166,22 @@ describe("Local Agent state queue protection", () => {
     };
 
     const store = new AgentStore(ctx);
-    const first = store.update(() => true);
+    const first = store.update((data) => {
+      data.transport.allowHttp = true;
+      return true;
+    });
     await started;
-    const queued = Array.from({ length: 255 }, () => store.update(() => true));
+    const queued = Array.from({ length: 255 }, () =>
+      store.update((data) => {
+        data.transport.allowHttp = !data.transport.allowHttp;
+        return true;
+      }),
+    );
 
-    expect(store.getMetrics()).toEqual({
+    expect(store.getMetrics()).toMatchObject({
       pendingUpdates: 256,
       maxPendingUpdates: 256,
+      activeUpdates: 1,
     });
     await expect(store.update(() => true)).rejects.toMatchObject({
       status: 503,
@@ -178,6 +190,70 @@ describe("Local Agent state queue protection", () => {
 
     unblock();
     await Promise.all([first, ...queued]);
+    expect(store.getMetrics().pendingUpdates).toBe(0);
+    expect(store.getMetrics().activeUpdates).toBe(0);
+  });
+  it("migrates legacy nonce state without losing replay protection", async () => {
+    const ctx = fakeContext();
+    const timestamp = Date.now();
+    const nonce = randomBytes(18).toString("base64url");
+    const legacyKey = "device:device-a:" + nonce;
+    await ctx.kv.set("agent-v1-state", {
+      devices: [],
+      requests: [],
+      nonces: { [legacyKey]: timestamp + 600_000 },
+      idempotency: {},
+      transport: { allowHttp: false, allowedCidrs: [] },
+    });
+
+    const store = new AgentStore(ctx);
+    await store.update((data) => {
+      data.transport.allowHttp = true;
+      return true;
+    });
+
+    expect((await store.read()).nonces).toEqual({});
+    expect(await ctx.kv.get("agent-v2-state-manifest")).toBeTruthy();
+    expect(
+      await new AgentNonceStore(ctx).consume("device:device-a", nonce, timestamp),
+    ).toBe("replayed");
+    await expect(ctx.kv.get("agent-v1-state")).resolves.toMatchObject({
+      nonces: { [legacyKey]: timestamp + 600_000 },
+    });
+  });
+  it("preserves the queue after a storage write failure and exposes its cause", async () => {
+    const ctx = fakeContext();
+    const store = new AgentStore(ctx);
+    const originalSet = ctx.kv.set.bind(ctx.kv);
+    let failNext = true;
+    ctx.kv.set = async (key, value) => {
+      if (key === "agent-v2-state-manifest" && failNext) {
+        failNext = false;
+        throw new Error("disk is full");
+      }
+      await originalSet(key, value);
+    };
+
+    await expect(
+      store.update((data) => {
+        data.transport.allowHttp = true;
+        return true;
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: "AGENT_STORE_WRITE_FAILED",
+      cause: expect.objectContaining({ message: "disk is full" }),
+    });
+    expect(store.getMetrics()).toMatchObject({
+      pendingUpdates: 0,
+      writeFailures: 1,
+    });
+
+    await store.update((data) => {
+      data.transport.allowHttp = true;
+      return true;
+    });
+    expect((await store.read()).transport.allowHttp).toBe(true);
     expect(store.getMetrics().pendingUpdates).toBe(0);
   });
 });

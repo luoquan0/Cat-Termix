@@ -9,6 +9,7 @@ import {
 import { isIP } from "node:net";
 import type { Request } from "express";
 import type { PluginContext } from "@termix/plugin-sdk/backend";
+import { AgentNonceStore, AgentStatePersistence } from "./persistence.js";
 
 export const SCOPES = [
   "sessions:create",
@@ -79,13 +80,16 @@ export type AgentState = {
 };
 
 export class AgentError extends Error {
+  readonly cause?: unknown;
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    cause?: unknown,
   ) {
     super(message);
     this.name = "AgentError";
+    this.cause = cause;
   }
 }
 /** A denial proven to happen BEFORE any remote side effect. */
@@ -283,23 +287,62 @@ function blank(): AgentState {
  */
 const MAX_PENDING_AGENT_UPDATES = 256;
 const AGENT_STORE_QUEUE_WARN_MS = 2_000;
+const AGENT_STORE_QUEUE_TIMEOUT_MS = 10_000;
+const AGENT_STORE_OPERATION_TIMEOUT_MS = 30_000;
 
 export class AgentStore {
   private queue: Promise<void> = Promise.resolve();
   private pendingUpdates = 0;
-  constructor(private readonly ctx: PluginContext) {}
+  private activeUpdates = 0;
+  private queueWaitTimeouts = 0;
+  private operationTimeouts = 0;
+  private writeFailures = 0;
+  private lastWriteFailureAt: string | null = null;
+  private readonly statePersistence: AgentStatePersistence<AgentState>;
+  private readonly nonceStore: AgentNonceStore;
+
+  constructor(private readonly ctx: PluginContext) {
+    this.statePersistence = new AgentStatePersistence<AgentState>(ctx);
+    this.nonceStore = new AgentNonceStore(ctx);
+  }
 
   getMetrics() {
     return {
       pendingUpdates: this.pendingUpdates,
       maxPendingUpdates: MAX_PENDING_AGENT_UPDATES,
+      activeUpdates: this.activeUpdates,
+      queueWaitTimeouts: this.queueWaitTimeouts,
+      operationTimeouts: this.operationTimeouts,
+      writeFailures: this.writeFailures,
+      lastWriteFailureAt: this.lastWriteFailureAt,
+      nonceStore: this.nonceStore.getMetrics(),
     };
   }
 
+  private recordWriteFailure(context: string, failure: unknown): void {
+    this.writeFailures += 1;
+    this.lastWriteFailureAt = new Date().toISOString();
+    this.ctx.log?.error(
+      "Local Agent " + context + " failed",
+      failure instanceof Error ? failure : new Error(String(failure)),
+    );
+  }
+
   async read(): Promise<AgentState> {
-    let stored: unknown;
     try {
-      stored = await this.ctx.kv.get("agent-v1-state");
+      const stored = await this.statePersistence.load();
+      if (!stored || typeof stored !== "object") return blank();
+      const value = structuredClone(stored as AgentState);
+      return {
+        ...blank(),
+        ...value,
+        // Old revoked rows are no longer exposed and are pruned on the next write.
+        devices: (value.devices ?? []).filter((device) => !device.revokedAt),
+        requests: value.requests ?? [],
+        nonces: value.nonces ?? {},
+        idempotency: value.idempotency ?? {},
+        transport: value.transport ?? blank().transport,
+      };
     } catch (failure) {
       this.ctx.log?.error(
         "Local Agent state read failed",
@@ -309,25 +352,40 @@ export class AgentStore {
         503,
         "AGENT_STORE_READ_FAILED",
         "Agent 状态存储暂时不可读取，请稍后重试",
+        failure,
       );
     }
-    if (!stored || typeof stored !== "object") return blank();
-    const value = structuredClone(stored as AgentState);
-    return {
-      ...blank(),
-      ...value,
-      // Old revoked rows are no longer exposed and are pruned on the next write.
-      devices: (value.devices ?? []).filter((device) => !device.revokedAt),
-      requests: value.requests ?? [],
-      nonces: value.nonces ?? {},
-      idempotency: value.idempotency ?? {},
-      transport: value.transport ?? blank().transport,
-    };
   }
+
+  private async consumeNonce(
+    scope: string,
+    nonce: string,
+    timestamp: number,
+  ): Promise<void> {
+    let result: Awaited<ReturnType<AgentNonceStore["consume"]>>;
+    try {
+      result = await this.nonceStore.consume(scope, nonce, timestamp);
+    } catch (failure) {
+      this.recordWriteFailure("nonce persistence", failure);
+      throw new AgentError(
+        503,
+        "AGENT_STORE_WRITE_FAILED",
+        "Agent 状态存储暂时不可用，请稍后重试",
+        failure,
+      );
+    }
+    if (result === "replayed") {
+      return fail(401, "DEVICE_REQUEST_REPLAYED", "设备请求已使用");
+    }
+    if (result === "full") {
+      return fail(503, "NONCE_STORAGE_FULL", "设备认证暂不可用");
+    }
+  }
+
   async update<T>(run: (data: AgentState) => T | Promise<T>): Promise<T> {
     if (this.pendingUpdates >= MAX_PENDING_AGENT_UPDATES) {
       this.ctx.log?.warn(
-        `Local Agent state queue is full (depth=${this.pendingUpdates})`,
+        "Local Agent state queue is full (depth=" + this.pendingUpdates + ")",
       );
       throw new AgentError(
         503,
@@ -335,48 +393,140 @@ export class AgentStore {
         "Agent 状态存储正在处理大量请求，请稍后重试",
       );
     }
+
     this.pendingUpdates += 1;
     const queuedAt = Date.now();
-    let release: () => void = () => {};
-    const previous = this.queue;
-    this.queue = new Promise<void>((resolve) => {
-      release = resolve;
+    let cancelled = false;
+    let started = false;
+    let released = false;
+    let queueTimer: NodeJS.Timeout | undefined;
+    let operationTimer: NodeJS.Timeout | undefined;
+    const releasePending = () => {
+      if (released) return;
+      released = true;
+      this.pendingUpdates -= 1;
+    };
+
+    let rejectQueueTimeout: (failure: AgentError) => void = () => undefined;
+    const queueTimeout = new Promise<never>((_resolve, reject) => {
+      rejectQueueTimeout = reject;
+      queueTimer = setTimeout(() => {
+        if (started) return;
+        cancelled = true;
+        this.queueWaitTimeouts += 1;
+        releasePending();
+        rejectQueueTimeout(
+          new AgentError(
+            503,
+            "AGENT_STORE_QUEUE_TIMEOUT",
+            "Agent 状态存储等待队列超时，请稍后重试",
+          ),
+        );
+      }, AGENT_STORE_QUEUE_TIMEOUT_MS);
     });
-    await previous;
-    try {
+
+    let rejectOperationTimeout: (failure: AgentError) => void = () => undefined;
+    const operationTimeout = new Promise<never>((_resolve, reject) => {
+      rejectOperationTimeout = reject;
+    });
+
+    const operation = this.queue.then(async (): Promise<T | undefined> => {
+      if (cancelled) return undefined;
+      started = true;
+      if (queueTimer) clearTimeout(queueTimer);
+      this.activeUpdates += 1;
       const waitedMs = Date.now() - queuedAt;
       if (waitedMs >= AGENT_STORE_QUEUE_WARN_MS) {
         this.ctx.log?.warn(
-          `Local Agent state queue wait was ${waitedMs}ms (depth=${this.pendingUpdates})`,
+          "Local Agent state queue wait was " +
+            waitedMs +
+            "ms (depth=" +
+            this.pendingUpdates +
+            ")",
         );
       }
-      const data = await this.read();
-      const now = Date.now();
-      data.requests = data.requests.filter(
-        (item) => Date.parse(item.expiresAt) + 86_400_000 > now,
-      );
-      for (const [key, expiry] of Object.entries(data.nonces))
-        if (expiry < now) delete data.nonces[key];
-      for (const [key, entry] of Object.entries(data.idempotency))
-        if (entry.until < now) delete data.idempotency[key];
-      const result = await run(data);
+      operationTimer = setTimeout(() => {
+        this.operationTimeouts += 1;
+        rejectOperationTimeout(
+          new AgentError(
+            503,
+            "AGENT_STORE_OPERATION_TIMEOUT",
+            "Agent 状态存储操作超时；结果可能尚未确认，请查询状态后再重试",
+          ),
+        );
+      }, AGENT_STORE_OPERATION_TIMEOUT_MS);
+
       try {
-        await this.ctx.kv.set("agent-v1-state", data);
-      } catch (failure) {
-        this.ctx.log?.error(
-          "Local Agent state persistence failed",
-          failure instanceof Error ? failure : new Error(String(failure)),
+        const data = await this.read();
+        let forcePersist = false;
+        const legacyNonces = data.nonces ?? {};
+        if (Object.keys(legacyNonces).length > 0) {
+          try {
+            await this.nonceStore.migrateLegacy(legacyNonces);
+          } catch (failure) {
+            this.recordWriteFailure("legacy nonce migration", failure);
+            throw new AgentError(
+              503,
+              "AGENT_STORE_WRITE_FAILED",
+              "Agent 状态存储暂时不可用，请稍后重试",
+              failure,
+            );
+          }
+          data.nonces = {};
+          forcePersist = true;
+        }
+
+        const now = Date.now();
+        const requestCount = data.requests.length;
+        data.requests = data.requests.filter(
+          (item) => Date.parse(item.expiresAt) + 86_400_000 > now,
         );
-        throw new AgentError(
-          503,
-          "AGENT_STORE_WRITE_FAILED",
-          "Agent 状态存储暂时不可用，请稍后重试",
-        );
+        if (data.requests.length !== requestCount) forcePersist = true;
+        for (const [key, entry] of Object.entries(data.idempotency)) {
+          if (entry.until < now) {
+            delete data.idempotency[key];
+            forcePersist = true;
+          }
+        }
+
+        const before = JSON.stringify(data);
+        const result = await run(data);
+        if (forcePersist || JSON.stringify(data) !== before) {
+          try {
+            await this.statePersistence.save(data);
+          } catch (failure) {
+            this.recordWriteFailure("state persistence", failure);
+            throw new AgentError(
+              503,
+              "AGENT_STORE_WRITE_FAILED",
+              "Agent 状态存储暂时不可用，请稍后重试",
+              failure,
+            );
+          }
+        }
+        return result;
+      } finally {
+        this.activeUpdates -= 1;
+        releasePending();
       }
-      return result;
+    });
+
+    // A failed operation must not poison the tail. If a caller times out,
+    // the underlying write remains serialized until it really settles.
+    this.queue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    try {
+      return await Promise.race([
+        operation as Promise<T>,
+        queueTimeout,
+        operationTimeout,
+      ]);
     } finally {
-      release();
-      this.pendingUpdates -= 1;
+      if (queueTimer) clearTimeout(queueTimer);
+      if (operationTimer) clearTimeout(operationTimer);
     }
   }
   async createRequest(deviceName: unknown, rawPublicKey: unknown) {
@@ -413,13 +563,12 @@ export class AgentStore {
   }
   async poll(req: Request) {
     const requestId = String(req.params.requestId ?? "");
-    return this.update((data) => {
+    return this.update(async (data) => {
       const request = data.requests.find((x) => x.requestId === requestId);
       if (!request)
         return fail(404, "DEVICE_REQUEST_NOT_FOUND", "设备请求不存在");
       const proof = verifyDetached(req, request.publicKey, Buffer.alloc(0));
-      consumeNonce(
-        data,
+      await this.consumeNonce(
         "registration:" + request.fingerprint,
         proof.nonce,
         proof.timestamp,
@@ -446,7 +595,7 @@ export class AgentStore {
   }
   async authenticate(req: Request, body: Buffer): Promise<Device> {
     const id = req.get("x-cloudssh-device-id") ?? "";
-    return this.update((data) => {
+    return this.update(async (data) => {
       const device = data.devices.find((x) => x.id === id && !x.revokedAt);
       if (
         !device ||
@@ -454,8 +603,11 @@ export class AgentStore {
       )
         return fail(401, "DEVICE_NOT_AUTHORIZED", "设备未授权或已撤销");
       const proof = verifyDetached(req, device.publicKey, body);
-      consumeNonce(data, "device:" + device.id, proof.nonce, proof.timestamp);
-      device.lastUsedAt = new Date().toISOString();
+      await this.consumeNonce("device:" + device.id, proof.nonce, proof.timestamp);
+      const lastUsedAt = device.lastUsedAt ? Date.parse(device.lastUsedAt) : 0;
+      if (!Number.isFinite(lastUsedAt) || Date.now() - lastUsedAt >= 60_000) {
+        device.lastUsedAt = new Date().toISOString();
+      }
       return device;
     });
   }
@@ -599,19 +751,7 @@ export class AgentStore {
     return result;
   }
 }
-function consumeNonce(
-  data: AgentState,
-  prefix: string,
-  nonce: string,
-  timestamp: number,
-): void {
-  const key = prefix + ":" + nonce;
-  if (data.nonces[key])
-    return fail(401, "DEVICE_REQUEST_REPLAYED", "设备请求已使用");
-  if (Object.keys(data.nonces).length >= 10000)
-    return fail(503, "NONCE_STORAGE_FULL", "设备认证暂不可用");
-  data.nonces[key] = timestamp + 600_000;
-}
+
 
 const TRUSTED_RANGES: Array<[string, number]> = [
   ["10.0.0.0", 8],
