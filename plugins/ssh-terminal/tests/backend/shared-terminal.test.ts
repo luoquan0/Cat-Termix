@@ -32,9 +32,11 @@ describe("shared PTY execution", () => {
   it("refuses unknown/busy prompts, partial input, and alternate-screen applications", async () => {
     vi.useFakeTimers();
     const t = setup();
-    const initial = t.runner.execute(t.session, "id", undefined, t.busy);
+    const initial = expect(
+      t.runner.execute(t.session, "id", undefined, t.busy),
+    ).rejects.toThrow("shell prompt");
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(initial).rejects.toThrow("shell prompt");
+    await initial;
     t.ready();
     t.runner.input("s1", "unfinished");
     await expect(
