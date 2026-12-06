@@ -30,10 +30,11 @@ afterEach(() => vi.useRealTimers());
 
 describe("shared PTY execution", () => {
   it("refuses unknown/busy prompts, partial input, and alternate-screen applications", async () => {
+    vi.useFakeTimers();
     const t = setup();
-    await expect(
-      t.runner.execute(t.session, "id", undefined, t.busy),
-    ).rejects.toThrow("shell prompt");
+    const initial = t.runner.execute(t.session, "id", undefined, t.busy);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(initial).rejects.toThrow("shell prompt");
     t.ready();
     t.runner.input("s1", "unfinished");
     await expect(
@@ -56,12 +57,55 @@ describe("shared PTY execution", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(t.runner.isReady("s1")).toBe(true);
   });
-  it("does not accept prompt-looking output without an explicit Enter", async () => {
+  it("automatically detects the initial BusyBox prompt and executes without Enter", async () => {
     vi.useFakeTimers();
     const t = setup();
-    t.runner.filterOutput("s1", "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ");
+    const pending = t.runner.execute(t.session, "uname -m", undefined, t.busy);
+    expect(t.stream.write).not.toHaveBeenCalled();
+    // Some shells print their prompt as the first PTY bytes without a newline.
+    t.runner.filterOutput("s1", "zhang@TUF_3600-CA68:/tmp/home/root# ");
+    expect(t.runner.isReady("s1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(t.runner.isReady("s1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.runner.isReady("s1")).toBe(true);
+    expect(t.stream.write).toHaveBeenCalledTimes(1);
+    const marker = t.marker();
+    t.runner.filterOutput(
+      "s1",
+      marker.begin +
+        "aarch64\r\n" +
+        marker.end +
+        "0\x1f" +
+        "\r\nzhang@TUF_3600-CA68:/tmp/home/root# ",
+    );
+    expect(t.runner.isReady("s1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await pending).toEqual({ output: "aarch64\r\n", code: 0 });
+    expect(t.runner.isReady("s1")).toBe(true);
+  });
+  it("keeps startup detection active while the terminal scrolls", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    expect(t.runner.input("s1", "\x1b[5~")).toBe(true);
+    t.runner.filterOutput("s1", "\r\nWelcome to OpenWrt\r\n");
+    t.runner.filterOutput("s1", "\x1b[32mzhang@TUF_3600-CA68:/tmp/home/root# \x1b[0m");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.runner.isReady("s1")).toBe(true);
+  });
+  it("does not accept generic prompt-like output during shell startup", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.runner.filterOutput("s1", "\r\noperation finished # ");
     await vi.advanceTimersByTimeAsync(250);
     expect(t.runner.isReady("s1")).toBe(false);
+  });
+  it("stops waiting if the user starts typing before the initial prompt is confirmed", async () => {
+    const t = setup();
+    const pending = t.runner.execute(t.session, "uname -m", undefined, t.busy);
+    t.runner.input("s1", "manual input");
+    await expect(pending).rejects.toThrow("unsubmitted input");
+    expect(t.stream.write).not.toHaveBeenCalled();
   });
   it("does not probe after submitting a non-empty command", async () => {
     vi.useFakeTimers();

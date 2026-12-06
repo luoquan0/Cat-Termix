@@ -27,12 +27,15 @@ interface PromptState {
   readlinePromptSeen: boolean;
   probePending: boolean;
   probeSawNewline: boolean;
+  probeAllowFirstLine: boolean;
   probeBuffer: string;
   probeTimer?: NodeJS.Timeout;
+  readyWaiters: Set<() => void>;
   run?: PendingRun;
 }
 const LIMIT = 64 * 1024;
 const PROMPT_PROBE_DELAY_MS = 200;
+const INITIAL_PROMPT_WAIT_MS = 5_000;
 const SHELL_PROMPT =
   /^(?:[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128}(?::[^\r\n]{0,128})?|\[[^\]\r\n]{1,160}\])[#$%>]$/;
 // These keys only move the cursor, redraw/scroll the terminal, or report focus.
@@ -52,9 +55,13 @@ export class SharedTerminalRunner {
         alternate: false,
         tail: "",
         readlinePromptSeen: false,
-        probePending: false,
+        // The first PTY output belongs to shell startup. Probe it immediately
+        // so non-Readline shells can become ready without a synthetic Enter.
+        probePending: true,
         probeSawNewline: false,
+        probeAllowFirstLine: true,
         probeBuffer: "",
+        readyWaiters: new Set(),
       };
       this.states.set(id, state);
     }
@@ -74,7 +81,8 @@ export class SharedTerminalRunner {
       return false;
     }
     if (NON_MUTATING_INPUT.test(data)) {
-      this.clearPromptProbe(s);
+      // Scrolling/cursor keys must not cancel initial shell-startup detection.
+      if (!s.probeAllowFirstLine) this.clearPromptProbe(s);
       return true;
     }
     if (/[\r\n\x03]/.test(data)) {
@@ -87,13 +95,18 @@ export class SharedTerminalRunner {
       this.clearPromptProbe(s);
       s.dirty = true;
     }
+    this.notifyStateWaiters(s);
     return true;
+  }
+  private notifyStateWaiters(s: PromptState): void {
+    for (const notify of [...s.readyWaiters]) notify();
   }
   private clearPromptProbe(s: PromptState): void {
     if (s.probeTimer) clearTimeout(s.probeTimer);
     s.probeTimer = undefined;
     s.probePending = false;
     s.probeSawNewline = false;
+    s.probeAllowFirstLine = false;
     s.probeBuffer = "";
   }
   private beginPromptProbe(s: PromptState): void {
@@ -101,9 +114,53 @@ export class SharedTerminalRunner {
     s.probePending = true;
   }
   /**
+   * Wait briefly for the first shell prompt (or an explicit empty-Enter probe)
+   * to settle. A pending command, typed input, or alternate-screen app cancels
+   * the wait; no bytes are written to the PTY while this wait is active.
+   */
+  private waitForPrompt(
+    id: string,
+    s: PromptState,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean> {
+    if (this.isReady(id)) return Promise.resolve(true);
+    if (!s.probePending || s.dirty || s.alternate || s.run || signal?.aborted)
+      return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let check: () => void = () => {};
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        s.readyWaiters.delete(check);
+        resolve(this.states.get(id) === s && this.isReady(id));
+      };
+      check = () => {
+        if (
+          this.states.get(id) !== s ||
+          this.isReady(id) ||
+          !s.probePending ||
+          s.dirty ||
+          s.alternate ||
+          s.run ||
+          signal?.aborted
+        )
+          finish();
+      };
+      timer = setTimeout(finish, INITIAL_PROMPT_WAIT_MS);
+      s.readyWaiters.add(check);
+      signal?.addEventListener("abort", finish, { once: true });
+      check();
+    });
+  }
+  /**
    * BusyBox ash and other non-Readline shells do not emit bracketed-paste
-   * mode markers. After an explicit Enter/Ctrl+C, accept only a stable,
-   * host-qualified shell prompt; never infer readiness from arbitrary output.
+   * mode markers. The first PTY output is probed automatically; later probes
+   * require an explicit empty Enter/Ctrl+C. Only stable, host-qualified
+   * prompts are accepted, never arbitrary output.
    */
   private observePromptProbe(s: PromptState, data: string): void {
     if (!s.probePending || s.readlinePromptSeen) return;
@@ -116,7 +173,8 @@ export class SharedTerminalRunner {
       );
       return plain.slice(plain.lastIndexOf("\n") + 1).trimEnd();
     };
-    if (!s.probeSawNewline || !SHELL_PROMPT.test(candidate())) {
+    const hasLineStart = s.probeSawNewline || s.probeAllowFirstLine;
+    if (!hasLineStart || !SHELL_PROMPT.test(candidate())) {
       if (s.probeTimer) clearTimeout(s.probeTimer);
       s.probeTimer = undefined;
       return;
@@ -127,7 +185,7 @@ export class SharedTerminalRunner {
       if (
         !s.probePending ||
         s.readlinePromptSeen ||
-        !s.probeSawNewline ||
+        !(s.probeSawNewline || s.probeAllowFirstLine) ||
         !SHELL_PROMPT.test(candidate())
       )
         return;
@@ -135,6 +193,7 @@ export class SharedTerminalRunner {
       s.ready = true;
       s.dirty = false;
       if (s.run && s.run.code !== null) s.run.finish();
+      this.notifyStateWaiters(s);
     }, PROMPT_PROBE_DELAY_MS);
   }
   /** Observe shell prompt state without treating arbitrary output as a prompt. */
@@ -156,6 +215,7 @@ export class SharedTerminalRunner {
       } else s.alternate = match[2] === "h";
     }
     this.observePromptProbe(s, data);
+    this.notifyStateWaiters(s);
     const escape = controls.lastIndexOf("\x1b");
     const tail = escape >= 0 ? controls.slice(escape) : "";
     s.tail = /^\x1b(?:\[(?:\?(?:\d*)?)?)?$/.test(tail) ? tail : "";
@@ -242,6 +302,16 @@ export class SharedTerminalRunner {
       throw new Error(
         "The shared terminal is disconnected; no command was sent",
       );
+    if (
+      !this.isReady(session.id) &&
+      s.probePending &&
+      !s.dirty &&
+      !s.alternate &&
+      !s.run
+    ) {
+      await this.waitForPrompt(session.id, s, signal);
+    }
+    if (signal?.aborted) throw new Error("The user stopped this run");
     if (!this.isReady(session.id)) {
       const reason = s.run
         ? "another shared terminal task is running"
@@ -256,7 +326,7 @@ export class SharedTerminalRunner {
           ? "Exit the full-screen application and return to the shell prompt."
           : s.dirty
             ? "Finish or clear the pending input; do not press Enter unless you intend to run it."
-            : "At an empty shell prompt, press Enter once; non-Readline shells are checked against the returned host-qualified prompt.";
+            : "Wait for the initial shell prompt to finish initializing. If it remains unrecognized, confirm the terminal is at an empty shell prompt before retrying.";
       throw new Error(
         `Shared terminal unavailable: ${reason}. ${nextStep} No command was sent. Reading terminal scrollback is read-only and does not change prompt state.`,
       );
@@ -354,7 +424,10 @@ export class SharedTerminalRunner {
   }
   forget(id: string): void {
     const state = this.states.get(id);
-    if (state) this.clearPromptProbe(state);
+    if (state) {
+      this.clearPromptProbe(state);
+      this.notifyStateWaiters(state);
+    }
     this.cancel(id, "Shared terminal was closed");
     this.states.delete(id);
   }
