@@ -1,4 +1,4 @@
-name: Cat-Termix Official ai-dev v28 Promotion
+name: Cat-Termix Official ai-dev v29 Promotion
 
 # Promotion runs only when this workflow is deliberately edited after
 # independent source tests, native container smoke and immutable GHCR staging.
@@ -24,13 +24,13 @@ defaults:
 
 env:
   IMAGE: ghcr.io/luoquan0/cat-termix
-  SOURCE_SHA: f0510961c2f96d2879bb2ddab7b7e0b416b66d10
-  PREVIEW_DIGEST: sha256:6f04b8c9aecb068f4e2ac3d9d921baecaabf2eb306e5522cbb084514915fa751
-  PREVIOUS_DIGEST: sha256:80feb089e2d70ffae0e724140b5ec353ecc8b45e3999c6b12d829fdae2380264
-  PREVIOUS_FIXED_TAG: "2.9.2-cat-termix.27"
-  RELEASE_IMAGE_TAG: "2.9.2-cat-termix.28"
-  RELEASE_TAG: "v2.9.2-cat-termix.28"
-  VERIFIED_RUN_ID: "47608813357"
+  SOURCE_SHA: 814a1a2467474b166705bdc1d1f44ec934491307
+  PREVIEW_DIGEST: sha256:9b5a827c14e4a884dc5908b2a74a4bc2024d58a83d94cfd8c014ab4f9f65d90d
+  PREVIOUS_DIGEST: sha256:6f04b8c9aecb068f4e2ac3d9d921baecaabf2eb306e5522cbb084514915fa751
+  PREVIOUS_FIXED_TAG: "2.9.2-cat-termix.28"
+  RELEASE_IMAGE_TAG: "2.9.2-cat-termix.29"
+  RELEASE_TAG: "v2.9.2-cat-termix.29"
+  VERIFIED_RUN_ID: "47620138640"
 
 jobs:
   promote:
@@ -119,4 +119,4 @@ jobs:
           echo "Source: $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "CI verification: https://github.com/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
           echo "Docker image: $IMAGE:ai-dev and $IMAGE:$RELEASE_IMAGE_TAG" >> "$GITHUB_STEP_SUMMARY"
-          echo "GitHub Releases entry v2.9.2-cat-termix.28 requires repository-owner creation (403 from GitHub Actions)" >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Releases entry v2.9.2-cat-termix.29 requires repository-owner creation (403 from GitHub Actions)" >> "$GITHUB_STEP_SUMMARY"
