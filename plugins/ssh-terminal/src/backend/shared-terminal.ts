@@ -192,7 +192,10 @@ export class SharedTerminalRunner {
           if (s.ready) run.finish();
           else if (!s.readlinePromptSeen) {
             this.beginPromptProbe(s);
-            this.observePromptProbe(s, visible.slice(visible.indexOf("\r\n[AI] exit:")));
+            this.observePromptProbe(
+              s,
+              visible.slice(visible.indexOf("\r\n[AI] exit:")),
+            );
           }
           return visible;
         }
