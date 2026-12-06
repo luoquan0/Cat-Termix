@@ -78,9 +78,11 @@ export class SharedTerminalRunner {
       return true;
     }
     if (/[\r\n\x03]/.test(data)) {
+      const submittedText = s.dirty || /[^\r\n\x03]/.test(data);
       s.ready = false;
       s.dirty = false;
-      this.beginPromptProbe(s);
+      if (!submittedText || data.includes("\x03")) this.beginPromptProbe(s);
+      else this.clearPromptProbe(s);
     } else if (data) {
       this.clearPromptProbe(s);
       s.dirty = true;
