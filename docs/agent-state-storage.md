@@ -12,7 +12,7 @@ The previous implementation also retained every active signature nonce in that s
 - Small compressed identity states are stored inline in the manifest.
 - Larger states are compressed and written as copy-on-write 40 KiB chunks. The manifest is replaced only after all chunks are durable; the previous generation is cleaned up afterward.
 - agent-v1-state is retained unchanged for rollback compatibility. The v2 manifest stores its digest; if an older build changes the legacy snapshot during rollback, v30 detects that change and imports the rollback state before the next write.
-- Replay nonces are stored separately in agent-nonce-v1:<10-second-bucket>:<shard> records. Thirty-two deterministic shards keep each MySQL TEXT value bounded. The active replay window and 10,000-entry safety cap are preserved.
+- Replay nonces are stored separately in agent-nonce-v1:<shard> records. Thirty-two deterministic hash shards keep each MySQL TEXT value bounded and ensure the same nonce is detected even if a timestamp is changed. The active replay window and 10,000-entry safety cap are preserved.
 - Legacy nonce maps are migrated into the new buckets before the v2 state pointer is committed. Re-running an interrupted migration is safe and idempotent, and the global 10,000-entry cap is enforced across partially completed migrations.
 - lastUsedAt is persisted at most once per minute instead of rewriting the identity state on every request.
 

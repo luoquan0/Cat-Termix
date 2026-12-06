@@ -137,7 +137,7 @@ describe("Agent identity state persistence", () => {
 });
 
 describe("Agent nonce replay buckets", () => {
-  it("keeps 10,000 active nonces in 32 bounded MySQL-compatible buckets", async () => {
+  it("keeps 10,000 active nonces in 32 bounded MySQL-compatible shards", async () => {
     const f = fixture();
     const store = new AgentNonceStore(f.ctx);
     const timestamp = Date.now();
@@ -149,6 +149,9 @@ describe("Agent nonce replay buckets", () => {
     expect(await store.consume("device:test", first, timestamp)).toBe(
       "replayed",
     );
+    expect(
+      await store.consume("device:test", first, timestamp + 10_000),
+    ).toBe("replayed");
     for (let index = 1; index < 10_000; index++) {
       const nonce = randomBytes(18).toString("base64url");
       expect(await store.consume("device:test", nonce, timestamp)).toBe(

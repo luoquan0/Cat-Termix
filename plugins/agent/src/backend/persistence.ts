@@ -199,6 +199,8 @@ type AgentStateManifest = {
 export class AgentStatePersistence<T> {
   private currentManifest: AgentStateManifest | null = null;
   private legacyDigest: string | null = null;
+  private legacySnapshot: unknown = null;
+  private legacyLoaded = false;
   private cleanupAttempted = false;
 
   constructor(
@@ -212,15 +214,14 @@ export class AgentStatePersistence<T> {
     const raw = await this.ctx.kv.get(this.manifestKey);
     if (raw === null || raw === undefined) {
       this.currentManifest = null;
-      const legacy = await this.ctx.kv.get(this.legacyKey);
-      this.legacyDigest = this.digestLegacy(legacy);
+      const legacy = await this.getLegacySnapshot();
       await this.cleanupOrphans(null);
       return legacy === null || legacy === undefined ? null : (legacy as T);
     }
 
     const manifest = this.parseManifest(raw);
-    const legacy = await this.ctx.kv.get(this.legacyKey);
-    const currentLegacyDigest = this.digestLegacy(legacy);
+    const legacy = await this.getLegacySnapshot();
+    const currentLegacyDigest = this.legacyDigest;
     const legacyChanged =
       manifest.legacyDigest !== undefined &&
       manifest.legacyDigest !== currentLegacyDigest;
@@ -370,6 +371,15 @@ export class AgentStatePersistence<T> {
     return hash(Buffer.from(serialized, "utf8"));
   }
 
+  private async getLegacySnapshot(): Promise<unknown> {
+    if (!this.legacyLoaded) {
+      this.legacySnapshot = await this.ctx.kv.get(this.legacyKey);
+      this.legacyDigest = this.digestLegacy(this.legacySnapshot);
+      this.legacyLoaded = true;
+    }
+    return this.legacySnapshot;
+  }
+
   private chunkKey(generation: string, index: number): string {
     return this.chunkPrefix + ":" + generation + ":" + index;
   }
@@ -405,7 +415,6 @@ export class AgentStatePersistence<T> {
   }
 }
 
-const NONCE_BUCKET_MS = 10_000;
 const NONCE_SHARDS = 32;
 const NONCE_TTL_MS = 600_000;
 const MAX_ACTIVE_NONCES = 10_000;
@@ -420,8 +429,9 @@ function nonceDigest(value: string): string {
 
 /**
  * Replay protection is deliberately not part of the frequently rewritten
- * device state. A 10-second time bucket and 32 deterministic shards keep each
- * MySQL TEXT value below 64 KiB while preserving the signed timestamp window.
+ * device state. A deterministic hash shard keeps the same nonce in the same
+ * bucket even if a signed timestamp changes, while 32 bounded records stay
+ * below MySQL's 64 KiB TEXT column limit.
  */
 export class AgentNonceStore {
   private activeCount: number | null = null;
@@ -433,7 +443,6 @@ export class AgentNonceStore {
     return {
       activeNonces: this.activeCount,
       maxActiveNonces: MAX_ACTIVE_NONCES,
-      bucketDurationMs: NONCE_BUCKET_MS,
       shardCount: NONCE_SHARDS,
     };
   }
@@ -445,24 +454,40 @@ export class AgentNonceStore {
     now = Date.now(),
   ): Promise<AgentNonceConsumeResult> {
     const id = nonceDigest(scope + ":" + nonce);
-    const bucket = Math.floor(timestamp / NONCE_BUCKET_MS);
     const shard = Number.parseInt(id.slice(0, 2), 16) % NONCE_SHARDS;
-    const key = this.bucketKey(bucket, shard);
+    const key = this.bucketKey(shard);
 
     await this.ensureActiveCount(now);
     const entries = this.parseBucket(await this.ctx.kv.get(key), key);
     const previous = entries[id];
     if (previous !== undefined && previous > now) return "replayed";
 
+    let expired = 0;
     for (const [entryId, expiry] of Object.entries(entries)) {
-      if (expiry <= now) delete entries[entryId];
+      if (expiry <= now) {
+        delete entries[entryId];
+        expired++;
+      }
     }
-
+    const activeAfterPrune = Math.max(0, (this.activeCount ?? 0) - expired);
     if (
-      (this.activeCount ?? 0) >= MAX_ACTIVE_NONCES ||
+      activeAfterPrune >= MAX_ACTIVE_NONCES ||
       (Object.keys(entries).length >= MAX_NONCES_PER_BUCKET_SHARD &&
         previous === undefined)
     ) {
+      if (expired > 0) {
+        try {
+          if (Object.keys(entries).length === 0) {
+            await this.ctx.kv.delete(key);
+          } else {
+            await this.ctx.kv.set(key, entries);
+          }
+          this.activeCount = activeAfterPrune;
+        } catch (failure) {
+          this.activeCount = null;
+          throw failure;
+        }
+      }
       return "full";
     }
 
@@ -475,9 +500,7 @@ export class AgentNonceStore {
       this.activeCount = null;
       throw failure;
     }
-    if (previous === undefined || previous <= now) {
-      this.activeCount = (this.activeCount ?? 0) + 1;
-    }
+    this.activeCount = activeAfterPrune + 1;
     await this.cleanupExpired(now);
     return "consumed";
   }
@@ -489,12 +512,9 @@ export class AgentNonceStore {
 
     for (const [legacyKey, expiry] of Object.entries(legacy)) {
       if (!Number.isFinite(expiry) || expiry <= now) continue;
-      const timestamp = expiry - NONCE_TTL_MS;
-      if (!Number.isFinite(timestamp)) continue;
       const id = nonceDigest(legacyKey);
-      const bucket = Math.floor(timestamp / NONCE_BUCKET_MS);
       const shard = Number.parseInt(id.slice(0, 2), 16) % NONCE_SHARDS;
-      const key = this.bucketKey(bucket, shard);
+      const key = this.bucketKey(shard);
       const group = groups.get(key) ?? {};
       group[id] = Math.max(group[id] ?? 0, expiry);
       groups.set(key, group);
@@ -507,11 +527,15 @@ export class AgentNonceStore {
 
     await this.ensureActiveCount(now);
     const merged: Array<[string, Record<string, number>]> = [];
+    let expiredTotal = 0;
     let added = 0;
     for (const [key, additions] of groups) {
       const entries = this.parseBucket(await this.ctx.kv.get(key), key);
       for (const [id, expiry] of Object.entries(entries)) {
-        if (expiry <= now) delete entries[id];
+        if (expiry <= now) {
+          delete entries[id];
+          expiredTotal++;
+        }
       }
       for (const [id, expiry] of Object.entries(additions)) {
         if (entries[id] === undefined) added++;
@@ -523,31 +547,39 @@ export class AgentNonceStore {
       merged.push([key, entries]);
     }
 
-    if ((this.activeCount ?? 0) + added > MAX_ACTIVE_NONCES) {
+    const activeAfterPrune = Math.max(
+      0,
+      (this.activeCount ?? 0) - expiredTotal,
+    );
+    if (activeAfterPrune + added > MAX_ACTIVE_NONCES) {
       throw new Error("Migrated Agent nonce state exceeds the active nonce limit");
     }
     for (const [key, entries] of merged) {
       try {
-        await this.ctx.kv.set(key, entries);
+        if (Object.keys(entries).length === 0) {
+          await this.ctx.kv.delete(key);
+        } else {
+          await this.ctx.kv.set(key, entries);
+        }
       } catch (failure) {
         this.activeCount = null;
         throw failure;
       }
     }
-    this.activeCount = (this.activeCount ?? 0) + added;
+    this.activeCount = activeAfterPrune + added;
   }
 
-  private bucketKey(bucket: number, shard: number): string {
-    return NONCE_KEY_PREFIX + ":" + bucket + ":" + shard;
+  private bucketKey(shard: number): string {
+    return NONCE_KEY_PREFIX + ":" + shard;
   }
 
   private isBucketKey(key: string): boolean {
     const parts = key.split(":");
     return (
-      parts.length === 3 &&
+      parts.length === 2 &&
       parts[0] === NONCE_KEY_PREFIX &&
-      /^-?\d+$/.test(parts[1]) &&
-      /^\d+$/.test(parts[2])
+      /^\d+$/.test(parts[1]) &&
+      Number(parts[1]) < NONCE_SHARDS
     );
   }
 
@@ -587,20 +619,30 @@ export class AgentNonceStore {
     this.lastCleanupAt = now;
     try {
       const keys = await this.ctx.kv.list();
+      let expiredTotal = 0;
       for (const key of keys) {
         if (!this.isBucketKey(key)) continue;
-        const bucket = Number(key.split(":")[1]);
-        if ((bucket + 1) * NONCE_BUCKET_MS + NONCE_TTL_MS > now) continue;
         const entries = this.parseBucket(await this.ctx.kv.get(key), key);
-        const active = Object.values(entries).filter(
-          (expiry) => expiry > now,
-        ).length;
-        const deleted = await this.ctx.kv.delete(key);
-        if (deleted && this.activeCount !== null) {
-          this.activeCount = Math.max(0, this.activeCount - active);
+        let expired = 0;
+        for (const [id, expiry] of Object.entries(entries)) {
+          if (expiry <= now) {
+            delete entries[id];
+            expired++;
+          }
         }
+        if (expired === 0) continue;
+        if (Object.keys(entries).length === 0) {
+          await this.ctx.kv.delete(key);
+        } else {
+          await this.ctx.kv.set(key, entries);
+        }
+        expiredTotal += expired;
+      }
+      if (this.activeCount !== null) {
+        this.activeCount = Math.max(0, this.activeCount - expiredTotal);
       }
     } catch (failure) {
+      this.activeCount = null;
       this.ctx.log?.warn(
         "Local Agent expired nonce cleanup failed: " +
           (failure instanceof Error ? failure.message : String(failure)),
