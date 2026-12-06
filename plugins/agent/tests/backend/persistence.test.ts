@@ -210,7 +210,10 @@ describe("Agent state migration safety", () => {
       if (key === "agent-v1-state") throw new Error("commit failed");
       await set(key, value);
     };
-    const next = { ...original, output: randomBytes(300_000).toString("base64") };
+    const next = {
+      ...original,
+      output: randomBytes(300_000).toString("base64"),
+    };
     await expect(store.save(next)).rejects.toThrow("commit failed");
     expect(await store.load()).toEqual(original);
     expect([...f.data.keys()]).toEqual(["agent-v1-state"]);

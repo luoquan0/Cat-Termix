@@ -512,7 +512,9 @@ describe("v12 editable and removable device grants", () => {
       until: Date.now() + 60_000,
     };
     const remaining = 65_500 - Buffer.byteLength(JSON.stringify(state), "utf8");
-    const payload = randomBytes(remaining).toString("base64").slice(0, remaining);
+    const payload = randomBytes(remaining)
+      .toString("base64")
+      .slice(0, remaining);
     state.idempotency[cacheKey].data = payload;
     await ctx.kv.set("agent-v1-state", state);
     const nonce = randomBytes(18).toString("base64url");
