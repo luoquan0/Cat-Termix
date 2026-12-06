@@ -147,7 +147,10 @@ export class SharedTerminalRunner {
           this.clearPromptProbe(s);
           s.ready = true;
           s.dirty = false;
-        } else s.ready = false;
+        } else {
+          s.readlinePromptSeen = false;
+          s.ready = false;
+        }
       } else s.alternate = match[2] === "h";
     }
     this.observePromptProbe(s, data);
