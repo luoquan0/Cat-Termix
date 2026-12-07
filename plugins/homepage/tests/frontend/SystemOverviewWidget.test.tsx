@@ -100,7 +100,7 @@ describe("SystemOverviewWidget update indicator", () => {
   it("shows no update row when the server is current", async () => {
     getVersionInfo.mockResolvedValue({
       status: "up_to_date",
-      localVersion: "2.6.1",
+      buildId: "837a06a9fc5a",
     });
 
     renderWidget();
