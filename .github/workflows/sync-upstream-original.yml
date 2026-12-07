@@ -8,16 +8,20 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: pristine-upstream-sync
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Checkout exact upstream main snapshot
+      - name: Checkout exact upstream Termix 26.12.0 snapshot
         uses: actions/checkout@v4
         with:
           repository: Termix-SSH/Termix
-          ref: bf67af7dfa3b649d68643eb9de2727f51ee89e53
+          ref: b85bde74c66e2b2ad0eb171996b406f342c804f5
           fetch-depth: 0
           path: upstream
           persist-credentials: false
@@ -26,19 +30,21 @@ jobs:
         working-directory: upstream
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "bf67af7dfa3b649d68643eb9de2727f51ee89e53"
-          test "$(git rev-parse 'HEAD^{tree}')" = "45eedca4452561a3bb77b73ea6b7c48787dafe4f"
+          test "$(git rev-parse HEAD)" = "b85bde74c66e2b2ad0eb171996b406f342c804f5"
+          test "$(git rev-parse 'HEAD^{tree}')" = "ce15eeec9546ab0305f3bfc30e10070f7b0c58c6"
+          node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const s=JSON.parse(fs.readFileSync('packages/plugin-sdk/package.json','utf8')); if(p.version!=='26.12.0'||s.version!=='2.12.0') process.exit(1)"
           test -f src/ui/plugins/PluginsTab.tsx
           test -f src/backend/plugins/registry-index.ts
           test -f src/ui/sidebar/rail-items.ts
           test -f docker/bundled-plugins.json
           test -f packages/plugin-sdk/PLUGIN-GUIDE.md
-          echo "Verified exact upstream source."
+          echo "Verified exact Termix 26.12.0 source and Plugin SDK 2.12.0."
 
-      - name: Create clean source snapshot without workflow files
+      - name: Create pristine source snapshot without upstream CI workflows
         working-directory: upstream
         run: |
           set -euo pipefail
+          rm -rf /tmp/termix-upstream-snapshot
           mkdir -p /tmp/termix-upstream-snapshot
           git archive HEAD | tar -x -C /tmp/termix-upstream-snapshot
           rm -rf /tmp/termix-upstream-snapshot/.github/workflows
@@ -47,12 +53,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "chore(sync): pristine Termix upstream main snapshot bf67af7"
+          git commit -m "chore(sync): pristine Termix 26.12.0 upstream snapshot b85bde7"
           echo "Snapshot commit: $(git rev-parse HEAD)"
           echo "Snapshot tree: $(git rev-parse 'HEAD^{tree}')"
           echo "Runtime source files: $(git ls-files | wc -l)"
 
-      - name: Push clean upstream source to isolated branch
+      - name: Push clean upstream source to isolated test branch
         working-directory: /tmp/termix-upstream-snapshot
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,11 +66,55 @@ jobs:
         run: |
           set -euo pipefail
           git remote add cat-target "https://x-access-token:${GH_TOKEN}@github.com/${TARGET_REPO}.git"
-          git push --force cat-target HEAD:refs/heads/cat-termix/upstream-original-26.11.1
-          remote_sha="$(git ls-remote cat-target refs/heads/cat-termix/upstream-original-26.11.1 | awk '{print $1}')"
+          git push --force cat-target HEAD:refs/heads/cat-termix/test-upstream-26.12
+          remote_sha="$(git ls-remote cat-target refs/heads/cat-termix/test-upstream-26.12 | awk '{print $1}')"
           test "$remote_sha" = "$(git rev-parse HEAD)"
-          echo "## Pristine upstream source snapshot" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Branch: `cat-termix/upstream-original-26.11.1`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upstream main commit: `bf67af7dfa3b649d68643eb9de2727f51ee89e53`" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Pristine Termix 26.12.0 test snapshot" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Test branch: `cat-termix/test-upstream-26.12`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official source commit: `b85bde74c66e2b2ad0eb171996b406f342c804f5`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official source tree: `ce15eeec9546ab0305f3bfc30e10070f7b0c58c6`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Snapshot commit: `$remote_sha`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Upstream workflow definitions are restored separately using the repository file API." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upstream CI workflow files are omitted; application/runtime source is unchanged." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove superseded 26.11 test and preview branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -u
+          git init /tmp/branch-cleanup
+          cd /tmp/branch-cleanup
+          git remote add cat-target "https://x-access-token:${GH_TOKEN}@github.com/${TARGET_REPO}.git"
+          branches=(
+            "cat-termix/test-upstream-26.11"
+            "cat-termix/agent-port-26.11"
+            "cat-termix/ai-port-26.11"
+            "cat-termix/bootstrap-upstream-26.11"
+            "cat-termix/prepare-ai-preview2"
+            "cat-termix/prepare-ai-preview3"
+            "cat-termix/prepare-ai-preview4"
+            "cat-termix/upstream-original-26.11.1"
+          )
+          deleted=()
+          retained=()
+          for branch in "${branches[@]}"; do
+            if git ls-remote --exit-code --heads cat-target "refs/heads/$branch" >/dev/null 2>&1; then
+              if git push cat-target --delete "$branch"; then
+                deleted+=("$branch")
+              else
+                retained+=("$branch")
+              fi
+            fi
+          done
+          {
+            echo ""
+            echo "## Superseded branch cleanup"
+            if [ "${#deleted[@]}" -gt 0 ]; then
+              echo "Deleted:"
+              printf -- '- `%s`\n' "${deleted[@]}"
+            fi
+            if [ "${#retained[@]}" -gt 0 ]; then
+              echo "Could not delete (for example, branch protection):"
+              printf -- '- `%s`\n' "${retained[@]}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
