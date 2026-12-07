@@ -11,6 +11,8 @@ const {
   BRANDING_LOGO_MAX_BYTES,
   BRANDING_WALLPAPER_MAX_INPUT_BYTES,
   parseBrandingWallpaperDataUrl,
+  parseBrandingBackgroundOpacity,
+  BRANDING_DEFAULT_BACKGROUND_OPACITY,
   parseBrandingAppName,
   parseBrandingLogoDataUrl,
   parseBrandingTagline,
@@ -203,6 +205,8 @@ describe("resolveBrandingSettings", () => {
       tagline: "",
       logo: null,
       wallpaper: null,
+      backgroundImage: null,
+      backgroundOpacity: BRANDING_DEFAULT_BACKGROUND_OPACITY,
     });
   });
 
@@ -213,6 +217,8 @@ describe("resolveBrandingSettings", () => {
         branding_tagline: "Reliable infrastructure",
         branding_logo: "data:image/png;base64,AAA=",
         branding_wallpaper: "data:image/webp;base64,BBB=",
+        branding_background_image: "data:image/webp;base64,CCC=",
+        branding_background_opacity: "72",
       }),
     );
     expect(settings).toEqual({
@@ -220,6 +226,24 @@ describe("resolveBrandingSettings", () => {
       tagline: "Reliable infrastructure",
       logo: "data:image/png;base64,AAA=",
       wallpaper: "data:image/webp;base64,BBB=",
+      backgroundImage: "data:image/webp;base64,CCC=",
+      backgroundOpacity: 72,
     });
+  });
+});
+
+describe("parseBrandingBackgroundOpacity", () => {
+  it("accepts the full integer opacity range", () => {
+    expect(parseBrandingBackgroundOpacity(0)).toBe(0);
+    expect(parseBrandingBackgroundOpacity(35)).toBe(35);
+    expect(parseBrandingBackgroundOpacity(100)).toBe(100);
+  });
+
+  it("rejects values outside the range and non-integers", () => {
+    expect(parseBrandingBackgroundOpacity(-1)).toBeNull();
+    expect(parseBrandingBackgroundOpacity(101)).toBeNull();
+    expect(parseBrandingBackgroundOpacity(35.5)).toBeNull();
+    expect(parseBrandingBackgroundOpacity("35")).toBeNull();
+    expect(parseBrandingBackgroundOpacity(Number.NaN)).toBeNull();
   });
 });

@@ -140,6 +140,8 @@ describe("GET /users/branding", () => {
       tagline: "",
       logo: null,
       wallpaper: null,
+      backgroundImage: null,
+      backgroundOpacity: 35,
     });
   });
 
@@ -148,6 +150,8 @@ describe("GET /users/branding", () => {
     state.settings.branding_tagline = "Ship it";
     state.settings.branding_logo = pngDataUrl;
     state.settings.branding_wallpaper = "data:image/webp;base64,abc";
+    state.settings.branding_background_image = "data:image/webp;base64,def";
+    state.settings.branding_background_opacity = "68";
     const router = buildRouter(fakeRequireAdmin("admin"));
 
     const response = await invokeChain(handlersFor(router, "/branding", "get"));
@@ -158,6 +162,8 @@ describe("GET /users/branding", () => {
       tagline: "Ship it",
       logo: pngDataUrl,
       wallpaper: "data:image/webp;base64,abc",
+      backgroundImage: "data:image/webp;base64,def",
+      backgroundOpacity: 68,
     });
   });
 });
@@ -218,6 +224,54 @@ describe("PATCH /users/branding", () => {
     expect(response.body).toMatchObject({
       wallpaper: state.settings.branding_wallpaper,
     });
+  });
+
+
+  it("validates and persists the application background and opacity", async () => {
+    const router = buildRouter(fakeRequireAdmin("admin"));
+    const response = await invokeChain(
+      handlersFor(router, "/branding", "patch"),
+      { backgroundImage: pngDataUrl, backgroundOpacity: 72 },
+    );
+    expect(response.statusCode).toBe(200);
+    expect(state.settings.branding_background_image).toMatch(
+      /^data:image\/webp;base64,/,
+    );
+    expect(state.settings.branding_background_opacity).toBe("72");
+    expect(response.body).toMatchObject({
+      backgroundImage: state.settings.branding_background_image,
+      backgroundOpacity: 72,
+    });
+  });
+
+  it("rejects invalid background opacity without writing", async () => {
+    const router = buildRouter(fakeRequireAdmin("admin"));
+    const response = await invokeChain(
+      handlersFor(router, "/branding", "patch"),
+      { backgroundOpacity: 101 },
+    );
+    expect(response.statusCode).toBe(400);
+    expect(response.body).toMatchObject({
+      code: "BRANDING_SETTINGS_INVALID",
+      field: "backgroundOpacity",
+    });
+    expect(state.settings).toEqual({});
+  });
+
+  it("clears the authenticated application background without changing the login wallpaper", async () => {
+    state.settings.branding_wallpaper = "data:image/webp;base64,login";
+    state.settings.branding_background_image = "data:image/webp;base64,app";
+    const router = buildRouter(fakeRequireAdmin("admin"));
+    const response = await invokeChain(
+      handlersFor(router, "/branding", "patch"),
+      { backgroundImage: null },
+    );
+    expect(response.statusCode).toBe(200);
+    expect(state.settings.branding_background_image).toBeUndefined();
+    expect(state.settings.branding_wallpaper).toBe(
+      "data:image/webp;base64,login",
+    );
+    expect(response.body).toMatchObject({ backgroundImage: null });
   });
 
   it("rejects a malformed wallpaper without writing", async () => {

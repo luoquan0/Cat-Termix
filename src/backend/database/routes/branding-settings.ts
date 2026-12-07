@@ -13,6 +13,10 @@ export interface BrandingSettings {
   logo: string | null;
   /** Validated WEBP data URL, or null for the default login background. */
   wallpaper: string | null;
+  /** Validated WEBP data URL for the authenticated application background. */
+  backgroundImage: string | null;
+  /** Application background image opacity, from 0 to 100. */
+  backgroundOpacity: number;
 }
 
 export const BRANDING_KEYS = {
@@ -20,11 +24,14 @@ export const BRANDING_KEYS = {
   tagline: "branding_tagline",
   logo: "branding_logo",
   wallpaper: "branding_wallpaper",
+  backgroundImage: "branding_background_image",
+  backgroundOpacity: "branding_background_opacity",
 } as const;
 
 export const BRANDING_DEFAULT_APP_NAME = "Termix";
 const APP_NAME_MAX_LENGTH = 60;
 const TAGLINE_MAX_LENGTH = 160;
+export const BRANDING_DEFAULT_BACKGROUND_OPACITY = 35;
 
 /**
  * Cap applies to the decoded image bytes, not the base64 text. The settings
@@ -46,18 +53,34 @@ interface SettingSource {
 export async function resolveBrandingSettings(
   settings: SettingSource,
 ): Promise<BrandingSettings> {
-  const [appName, tagline, logo, wallpaper] = await Promise.all([
+  const [
+    appName,
+    tagline,
+    logo,
+    wallpaper,
+    backgroundImage,
+    backgroundOpacity,
+  ] = await Promise.all([
     settings.get(BRANDING_KEYS.appName),
     settings.get(BRANDING_KEYS.tagline),
     settings.get(BRANDING_KEYS.logo),
     settings.get(BRANDING_KEYS.wallpaper),
+    settings.get(BRANDING_KEYS.backgroundImage),
+    settings.get(BRANDING_KEYS.backgroundOpacity),
   ]);
+  const parsedBackgroundOpacity =
+    backgroundOpacity === null
+      ? null
+      : parseBrandingBackgroundOpacity(Number(backgroundOpacity));
 
   return {
     appName: appName?.trim() || BRANDING_DEFAULT_APP_NAME,
     tagline: tagline ?? "",
     logo: logo || null,
     wallpaper: wallpaper || null,
+    backgroundImage: backgroundImage || null,
+    backgroundOpacity:
+      parsedBackgroundOpacity ?? BRANDING_DEFAULT_BACKGROUND_OPACITY,
   };
 }
 
@@ -76,6 +99,19 @@ export function parseBrandingTagline(value: unknown): string | null {
   const trimmed = value.trim();
   if (trimmed.length > TAGLINE_MAX_LENGTH) return null;
   return trimmed;
+}
+
+/** Integer percentage used to control the authenticated app background image. */
+export function parseBrandingBackgroundOpacity(value: unknown): number | null {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 100
+  ) {
+    return null;
+  }
+  return value;
 }
 
 /**

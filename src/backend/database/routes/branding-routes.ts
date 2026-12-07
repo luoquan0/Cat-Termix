@@ -7,10 +7,18 @@ import {
   parseBrandingLogoDataUrl,
   parseBrandingTagline,
   parseBrandingWallpaperDataUrl,
+  parseBrandingBackgroundOpacity,
   resolveBrandingSettings,
 } from "./branding-settings.js";
 
-const PATCHABLE_FIELDS = ["appName", "tagline", "logo", "wallpaper"] as const;
+const PATCHABLE_FIELDS = [
+  "appName",
+  "tagline",
+  "logo",
+  "wallpaper",
+  "backgroundImage",
+  "backgroundOpacity",
+] as const;
 type PatchableField = (typeof PATCHABLE_FIELDS)[number];
 
 function invalidField(res: Response, field: string): void {
@@ -100,6 +108,38 @@ async function buildBrandingWrites(
     }
   }
 
+  if (input.backgroundImage !== undefined) {
+    if (input.backgroundImage === null) {
+      deletes.push(BRANDING_KEYS.backgroundImage);
+    } else {
+      const backgroundImage = await parseBrandingWallpaperDataUrl(
+        input.backgroundImage,
+      );
+      if (backgroundImage === null) {
+        invalidField(res, "backgroundImage");
+        return null;
+      }
+      writes.push({
+        key: BRANDING_KEYS.backgroundImage,
+        value: backgroundImage,
+      });
+    }
+  }
+
+  if (input.backgroundOpacity !== undefined) {
+    const backgroundOpacity = parseBrandingBackgroundOpacity(
+      input.backgroundOpacity,
+    );
+    if (backgroundOpacity === null) {
+      invalidField(res, "backgroundOpacity");
+      return null;
+    }
+    writes.push({
+      key: BRANDING_KEYS.backgroundOpacity,
+      value: String(backgroundOpacity),
+    });
+  }
+
   return { writes, deletes };
 }
 
@@ -112,7 +152,7 @@ export function registerBrandingRoutes(
    * /users/branding:
    *   get:
    *     summary: Get white-label branding
-   *     description: Returns the effective app name, tagline, logo and login wallpaper. Public (no auth) so the pre-login screen and app bootstrap can apply branding before any session exists.
+   *     description: Returns the effective app name, tagline, logo, login wallpaper and authenticated application background. Public (no auth) so the pre-login screen and app bootstrap can apply branding before any session exists.
    *     tags:
    *       - Users
    *     responses:
@@ -138,7 +178,7 @@ export function registerBrandingRoutes(
    * /users/branding:
    *   patch:
    *     summary: Update white-label branding (admin only)
-   *     description: Persists appName, tagline, logo and/or login wallpaper (PNG/JPEG/WEBP data URLs; null resets the logo/wallpaper). Invalid values are rejected with a 400.
+   *     description: Persists appName, tagline, logo, login wallpaper, application background image and opacity (PNG/JPEG/WEBP data URLs; null resets image fields). Invalid values are rejected with a 400.
    *     tags:
    *       - Users
    *     responses:
