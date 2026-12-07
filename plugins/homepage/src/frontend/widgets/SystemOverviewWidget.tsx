@@ -53,7 +53,7 @@ function SystemOverviewWidget({
         // false twice over. `status` is what the endpoint actually answers with,
         // and what the dashboard and profile badges already read.
         const info = await getVersionInfo();
-        setVersion((info?.localVersion as string) ?? null);
+        setVersion((info?.buildId as string) ?? null);
         setUpdateAvailable(info?.status === "requires_update");
       }
       if (showDbHealth) {
