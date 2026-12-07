@@ -99,6 +99,7 @@ RUN npm ci --omit=dev --ignore-scripts && \
 
 # Stage 6: Final optimized image
 FROM node:26-slim
+ARG BUILD_ID=unknown
 WORKDIR /app
 
 # The release the opkssh-downloader stage baked in, so the plugin trusts that
