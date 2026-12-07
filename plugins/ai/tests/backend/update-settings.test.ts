@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type TestServer } from "./helpers";
 import {
   resolveUpdateRequestProgress,
+  resolveUpdateAvailability,
   validateUpdatePolicy,
 } from "../../src/shared/update-policy";
 let server: TestServer;
@@ -110,6 +111,95 @@ describe("authorized updater policy storage", () => {
         await readFile(path.join(directory, "updates", "request.json"), "utf8"),
       ).action,
     ).toBe("apply");
+  });
+});
+
+describe("dashboard update availability", () => {
+  const now = Date.parse("2026-12-07T06:00:00.000Z");
+  const heartbeat = new Date(now - 30_000).toISOString();
+
+  it("uses the updater's verified current phase instead of comparing source SHAs", () => {
+    expect(
+      resolveUpdateAvailability(
+        {
+          phase: "current",
+          currentRevision: "a".repeat(40),
+          availableRevision: "a".repeat(40),
+          heartbeat,
+        },
+        now,
+      ),
+    ).toEqual({ installed: true, status: "up_to_date" });
+  });
+
+  it("keeps an update available even when a rebuild uses the same source SHA", () => {
+    expect(
+      resolveUpdateAvailability(
+        {
+          phase: "available",
+          currentRevision: "a".repeat(40),
+          availableRevision: "a".repeat(40),
+          heartbeat,
+        },
+        now,
+      ),
+    ).toEqual({ installed: true, status: "requires_update" });
+  });
+
+  it("keeps deferred and downloaded updates visible", () => {
+    for (const phase of ["deferred", "downloaded"]) {
+      expect(
+        resolveUpdateAvailability({ phase, heartbeat }, now),
+      ).toEqual({ installed: true, status: "requires_update" });
+    }
+  });
+
+  it("does not show stale, missing, checking or failed updater state as an update", () => {
+    expect(resolveUpdateAvailability(null, now)).toEqual({
+      installed: false,
+      status: "unknown",
+    });
+    expect(
+      resolveUpdateAvailability(
+        { phase: "available", heartbeat: new Date(now - 181_000).toISOString() },
+        now,
+      ),
+    ).toEqual({ installed: false, status: "unknown" });
+    for (const phase of ["checking", "error", "recovery_required"]) {
+      expect(
+        resolveUpdateAvailability({ phase, heartbeat }, now),
+      ).toEqual({ installed: true, status: "unknown" });
+    }
+  });
+
+  it("treats a successfully installed image as current", () => {
+    expect(
+      resolveUpdateAvailability({ phase: "updated", heartbeat }, now),
+    ).toEqual({ installed: true, status: "up_to_date" });
+  });
+
+  it("serves only the safe status to authenticated non-admin users", async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), "cat-update-public-status-"));
+    server = await startServer();
+    vi.spyOn(server.mock.ctx.files, "dataDir").mockResolvedValue(directory);
+    await writeFile(
+      path.join(directory, "updates", "status.json"),
+      JSON.stringify({
+        phase: "current",
+        heartbeat: new Date().toISOString(),
+        currentRevision: "a".repeat(40),
+        availableRevision: "a".repeat(40),
+        message: "internal updater detail",
+      }),
+    );
+
+    expect((await server.request("GET", "/updates/status")).body).toEqual({
+      installed: true,
+      status: "up_to_date",
+    });
+    expect((await server.request("GET", "/updates")).body).toEqual({
+      canManage: false,
+    });
   });
 });
 
