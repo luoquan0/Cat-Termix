@@ -49,6 +49,7 @@ RUN npm run build:backend
 # Stage 4: Download OPKSSH binary for the target platform so the image works offline
 FROM node:26-slim AS opkssh-downloader
 ARG TARGETARCH
+ARG BUILD_ID=unknown
 ARG OPKSSH_VERSION=v0.16.0
 ARG OPKSSH_SHA256_AMD64=c018c3e7baf98612b923e742dd87be38650bf61e3b755fb2bc90de177568b1bf
 ARG OPKSSH_SHA256_ARM64=9dd10c2b6ce99cde18e52c054877ca014134b291fd82afe71741c68db4f83d44
@@ -112,7 +113,8 @@ ENV DATA_DIR=/app/data \
     OPKSSH_SHA256_AMD64=$OPKSSH_SHA256_AMD64 \
     OPKSSH_SHA256_ARM64=$OPKSSH_SHA256_ARM64 \
     PORT=8080 \
-    NODE_ENV=production
+    NODE_ENV=production \
+    BUILD_ID=$BUILD_ID
 
 RUN apt-get update && apt-get install -y nginx gettext-base openssl ca-certificates gosu wget && \
     update-ca-certificates && \
