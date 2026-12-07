@@ -98,6 +98,7 @@ RUN npm ci --omit=dev --ignore-scripts && \
 
 # Stage 6: Final optimized image
 FROM node:26-slim
+ARG BUILD_ID=unknown
 WORKDIR /app
 
 # The release the opkssh-downloader stage baked in, so the plugin trusts that
@@ -112,7 +113,8 @@ ENV DATA_DIR=/app/data \
     OPKSSH_SHA256_AMD64=$OPKSSH_SHA256_AMD64 \
     OPKSSH_SHA256_ARM64=$OPKSSH_SHA256_ARM64 \
     PORT=8080 \
-    NODE_ENV=production
+    NODE_ENV=production \
+    BUILD_ID=$BUILD_ID
 
 RUN apt-get update && apt-get install -y nginx gettext-base openssl ca-certificates gosu wget && \
     update-ca-certificates && \
