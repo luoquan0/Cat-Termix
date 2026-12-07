@@ -222,7 +222,6 @@ export function AdminBrandingSection({
             </div>
           </div>
 
-
           <div className="flex flex-col gap-2 py-3 border-b border-border">
             <div className="flex flex-col gap-0.5">
               <span className="text-sm font-medium leading-snug">

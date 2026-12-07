@@ -226,7 +226,6 @@ describe("PATCH /users/branding", () => {
     });
   });
 
-
   it("validates and persists the application background and opacity", async () => {
     const router = buildRouter(fakeRequireAdmin("admin"));
     const response = await invokeChain(
