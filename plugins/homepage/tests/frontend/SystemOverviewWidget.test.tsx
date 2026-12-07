@@ -51,9 +51,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("SystemOverviewWidget update indicator", () => {
-  it("asks /version to actually check the remote release", async () => {
-    // Regression: it used to pass checkRemote=false, which makes the endpoint
-    // return early without ever comparing against the latest release.
+  it("uses the shared Cat-Termix version and updater-status helper", async () => {
+    // The shared helper reads the build ID from /version and update availability
+    // from the authenticated GHCR updater status endpoint.
     getVersionInfo.mockResolvedValue({
       status: "up_to_date",
       buildId: "837a06a9fc5a",
@@ -65,9 +65,7 @@ describe("SystemOverviewWidget update indicator", () => {
     expect(getVersionInfo).toHaveBeenCalledWith();
   });
 
-  it("flags an available update from the status the endpoint returns", async () => {
-    // Regression: it used to read `updateAvailable`, a field /version does not
-    // return in either mode, so the row could never appear.
+  it("flags an available update reported by the Cat-Termix updater", async () => {
     getVersionInfo.mockResolvedValue({
       status: "requires_update",
       buildId: "837a06a9fc5a",
@@ -97,7 +95,7 @@ describe("SystemOverviewWidget update indicator", () => {
     expect(screen.queryByText("homepage.overviewUpdate")).toBeNull();
   });
 
-  it("shows no update row when the server is current", async () => {
+  it("shows no update row when the GHCR updater confirms the image is current", async () => {
     getVersionInfo.mockResolvedValue({
       status: "up_to_date",
       buildId: "837a06a9fc5a",
@@ -110,11 +108,10 @@ describe("SystemOverviewWidget update indicator", () => {
     expect(screen.queryByText("homepage.overviewUpdateLabel")).toBeNull();
   });
 
-  it("shows no update row on a beta build, which is ahead rather than behind", async () => {
+  it("shows no update row when the updater status is unknown", async () => {
     getVersionInfo.mockResolvedValue({
-      status: "beta",
+      status: "unknown",
       buildId: "837a06a9fc5a",
-      remoteVersion: "2.6.1",
     });
 
     renderWidget();
