@@ -1139,7 +1139,7 @@ export function DashboardTab({
       .catch(() => {});
     getVersionInfo()
       .then((info) => {
-        setVersionText(info.localVersion ?? "");
+        setVersionText(info.buildId ?? "");
         setVersionStatus(info.status ?? "unknown");
         setReleaseUrl(releaseUrlFrom(info));
       })
