@@ -71,12 +71,26 @@ export function releaseUrlFrom(info: VersionInfo | null | undefined): string {
   return info?.latest_release?.html_url ?? "";
 }
 
-export async function getVersionInfo(checkRemote = true): Promise<VersionInfo> {
+export interface CatTermixUpdateAvailability {
+  installed: boolean;
+  status: "up_to_date" | "requires_update" | "unknown";
+}
+
+/**
+ * The badge follows the Cat-Termix GHCR updater, not the upstream Termix
+ * GitHub release feed. A missing/disabled helper is "unknown", never an
+ * invented update.
+ */
+export async function getVersionInfo(checkRemote = false): Promise<VersionInfo> {
   try {
-    const response = await authApi.get(
-      `/version${checkRemote ? "" : "?checkRemote=false"}`,
-    );
-    return response.data;
+    const [versionResponse, updaterStatus] = await Promise.all([
+      authApi.get(`/version${checkRemote ? "" : "?checkRemote=false"}`),
+      authApi
+        .get<CatTermixUpdateAvailability>("/plugin-api/ai/updates/status")
+        .then(({ data }) => data.status)
+        .catch(() => "unknown" as const),
+    ]);
+    return { ...versionResponse.data, status: updaterStatus };
   } catch (error) {
     handleApiError(error, "fetch version info");
   }
