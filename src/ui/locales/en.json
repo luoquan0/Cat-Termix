@@ -113,7 +113,7 @@
     "arrangeUnlocked": "Unlock drag to rearrange"
   },
   "versionCheck": {
-    "updateLinkLabel": "Update available. Open the release notes on GitHub"
+    "updateLinkLabel": "Update available"
   },
   "common": {
     "scrollTabsLeft": "Scroll tabs left",
@@ -1033,7 +1033,7 @@
     "passphraseRequiredDescription": "The SSH key is encrypted. Please enter the passphrase to unlock it.",
     "back": "Back",
     "firstUser": "First User",
-    "firstUserMessage": "You are the first user and will be made an admin. You can view admin settings in the sidebar user dropdown. If you think this is a mistake, check the docker logs, or create a GitHub issue.",
+    "firstUserMessage": "You are the first user and will be made an admin. You can view admin settings in the sidebar user dropdown. If you think this is a mistake, check the Docker logs.",
     "external": "External",
     "loginWithExternal": "Login with External Provider",
     "loginWithExternalDesc": "Login using your configured external identity provider",

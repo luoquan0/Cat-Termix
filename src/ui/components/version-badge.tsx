@@ -6,11 +6,7 @@ interface VersionBadgeProps {
   className?: string;
 }
 
-export function VersionBadge({
-  status,
-  releaseUrl,
-  className = "",
-}: VersionBadgeProps) {
+export function VersionBadge({ status, className = "" }: VersionBadgeProps) {
   const { t } = useTranslation();
   if (status === "unknown") return null;
 
@@ -29,25 +25,6 @@ export function VersionBadge({
         ? t("dashboard.updateAvailable").toUpperCase()
         : t("dashboardTab.stable");
 
-  // Only the update case leads anywhere. Wherever this badge is rendered it is
-  // the one place a pending release is announced, so it also has to be the way
-  // to reach it -- otherwise "UPDATE AVAILABLE" is a dead end. The label alone
-  // does not say where the link goes, hence the spelled-out accessible name.
-  if (status === "requires_update" && releaseUrl) {
-    const linkLabel = t("versionCheck.updateLinkLabel");
-    return (
-      <a
-        href={releaseUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={linkLabel}
-        aria-label={linkLabel}
-        className={`${badgeClassName} cursor-pointer hover:underline`}
-      >
-        {label}
-      </a>
-    );
-  }
-
+  // Update status stays visible, but white-label builds do not expose upstream links.
   return <span className={badgeClassName}>{label}</span>;
 }

@@ -1357,64 +1357,7 @@ export function DashboardTab({
               </h1>
               <p className="text-xs text-muted-foreground">{todayLabel}</p>
             </div>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs text-muted-foreground hover:text-foreground"
-                asChild
-              >
-                <a
-                  href="https://github.com/Termix-SSH/Termix"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t("dashboard.github")}
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs text-muted-foreground hover:text-foreground"
-                asChild
-              >
-                <a
-                  href="https://github.com/Termix-SSH/Support"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t("dashboard.support")}
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs text-muted-foreground hover:text-foreground"
-                asChild
-              >
-                <a
-                  href="https://discord.com/invite/jVQGdvHDrf"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t("dashboard.discord")}
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs text-muted-foreground hover:text-foreground"
-                asChild
-              >
-                <a
-                  href="https://docs.termix.site/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t("dashboard.docs")}
-                </a>
-              </Button>
-            </div>
+
           </Card>
           {allSlots.map((slot) => (
             <div
@@ -1517,62 +1460,6 @@ export function DashboardTab({
               <Kbd className="h-5 px-1.5 bg-background text-[10px]">Shift</Kbd>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            asChild
-          >
-            <a
-              href="https://github.com/Termix-SSH/Termix"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t("dashboard.github")}
-            </a>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            asChild
-          >
-            <a
-              href="https://github.com/Termix-SSH/Support"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t("dashboard.support")}
-            </a>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            asChild
-          >
-            <a
-              href="https://discord.com/invite/jVQGdvHDrf"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t("dashboard.discord")}
-            </a>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            asChild
-          >
-            <a
-              href="https://docs.termix.site/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t("dashboard.docs")}
-            </a>
-          </Button>
           {isDashboardView && (
             <>
               <Separator orientation="vertical" className="mx-1 h-5" />

@@ -113,7 +113,7 @@
     "arrangeUnlocked": "解鎖拖曳即可重新排列"
   },
   "versionCheck": {
-    "updateLinkLabel": "有更新可用。請在 GitHub 上查看發布說明。"
+    "updateLinkLabel": "有更新可用"
   },
   "common": {
     "scrollTabsLeft": "向左滾動標籤",
@@ -1033,7 +1033,7 @@
     "passphraseRequiredDescription": "SSH 金鑰已加密。請輸入複雜密碼以解鎖。",
     "back": "返回",
     "firstUser": "第一位使用者",
-    "firstUserMessage": "您是第一位使用者，將被設為管理員。您可以在側邊欄使用者下拉選單中檢視管理員設定。如果您認為這是錯誤，請檢查 Docker 記錄，或建立 GitHub 議題。",
+    "firstUserMessage": "您是第一位使用者，將被設為管理員。您可以在側邊欄使用者下拉選單中檢視管理員設定。如果您認為這是錯誤，請檢查 Docker 記錄。",
     "external": "外部",
     "loginWithExternal": "使用外部提供者登入",
     "loginWithExternalDesc": "使用您設定的外部識別提供者登入",
