@@ -41,6 +41,7 @@ export async function getReleasesRSS(
 }
 
 export interface VersionInfo {
+  /** Cat-Termix GHCR updater result; never inferred from upstream Termix releases. */
   status?: "up_to_date" | "requires_update" | "beta" | "unknown";
   /** Same value as remoteVersion; the endpoint sends both. */
   version?: string;
@@ -63,10 +64,8 @@ export interface VersionInfo {
   [key: string]: unknown;
 }
 
-// Where the release page lives inside a version response. Both surfaces that
-// render a version badge read it, and an empty string is what they treat as
-// "no link to offer", so keep the shape in one place rather than repeating the
-// optional chain at each call site.
+// Legacy release metadata helper. The Cat-Termix update badge is intentionally
+// non-clickable and its availability comes from the GHCR updater status.
 export function releaseUrlFrom(info: VersionInfo | null | undefined): string {
   return info?.latest_release?.html_url ?? "";
 }
