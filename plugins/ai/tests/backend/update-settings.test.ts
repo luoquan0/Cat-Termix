@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -182,6 +182,7 @@ describe("dashboard update availability", () => {
     directory = await mkdtemp(path.join(os.tmpdir(), "cat-update-public-status-"));
     server = await startServer();
     vi.spyOn(server.mock.ctx.files, "dataDir").mockResolvedValue(directory);
+    await mkdir(path.join(directory, "updates"), { recursive: true });
     await writeFile(
       path.join(directory, "updates", "status.json"),
       JSON.stringify({
