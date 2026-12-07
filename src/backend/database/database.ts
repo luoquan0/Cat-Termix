@@ -277,6 +277,11 @@ app.get("/.well-known/acme-challenge/:token", acmeChallengeHandler);
  *                 - localVersion
  *                 - status
  *               properties:
+ *                 buildId:
+ *                   type: string
+ *                   nullable: true
+ *                   description: First 12 characters of the upstream source commit used to build this image.
+ *                   example: 837a06a9fc5a
  *                 localVersion:
  *                   type: string
  *                   description: Version of the running instance. Use this field for client compatibility checks.
