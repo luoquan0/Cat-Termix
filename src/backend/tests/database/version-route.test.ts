@@ -31,6 +31,7 @@ async function invoke(
     }).outputText,
     {
       getLocalVersion: () => localVersion,
+      getLocalBuildId: () => "837a06a9fc5a",
       databaseLogger: { warn: vi.fn(), error: vi.fn() },
       fetchGitHubAPI,
       REPO_OWNER: "Termix-SSH",
@@ -49,6 +50,7 @@ it("keeps the installed version when the update service is unreachable", async (
   const res = await invoke(vi.fn().mockRejectedValue(new Error("offline")));
   expect(res.json).toHaveBeenCalledWith({
     localVersion: "2.7.1",
+    buildId: "837a06a9fc5a",
     status: "unknown",
   });
   expect(res.status).not.toHaveBeenCalled();
@@ -59,6 +61,7 @@ it("keeps the installed version if the release has no parseable version", async 
   );
   expect(res.json).toHaveBeenCalledWith({
     localVersion: "2.7.1",
+    buildId: "837a06a9fc5a",
     status: "unknown",
   });
 });
@@ -69,6 +72,7 @@ it("still reports a newer release when the check succeeds", async () => {
   expect(res.json).toHaveBeenCalledWith(
     expect.objectContaining({
       localVersion: "2.7.1",
+      buildId: "837a06a9fc5a",
       status: "requires_update",
       remoteVersion: "2.8.0",
     }),
@@ -78,11 +82,12 @@ it("still reports a newer release when the check succeeds", async () => {
 it("shows the full Cat-Termix build number without treating its suffix as an upstream update", async () => {
   const res = await invoke(
     vi.fn().mockResolvedValue({ data: { tag_name: "2.9.2" } }),
-    "2.9.2-cat-termix.31",
+    "2.9.2-cat-termix.32",
   );
   expect(res.json).toHaveBeenCalledWith(
     expect.objectContaining({
-      localVersion: "2.9.2-cat-termix.31",
+      localVersion: "2.9.2-cat-termix.32",
+      buildId: "837a06a9fc5a",
       status: "up_to_date",
       remoteVersion: "2.9.2",
     }),

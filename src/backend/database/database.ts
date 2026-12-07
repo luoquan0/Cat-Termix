@@ -45,7 +45,7 @@ import path from "path";
 import os from "os";
 import "dotenv/config";
 import { databaseLogger, apiLogger } from "../utils/logger.js";
-import { getLocalVersion } from "../utils/app-version.js";
+import { getLocalBuildId, getLocalVersion } from "../utils/app-version.js";
 import {
   compareSemver,
   fetchGitHubAPI,
@@ -277,6 +277,11 @@ app.get("/.well-known/acme-challenge/:token", acmeChallengeHandler);
  *                 - localVersion
  *                 - status
  *               properties:
+ *                 buildId:
+ *                   type: string
+ *                   nullable: true
+ *                   description: First 12 characters of the upstream source commit used to build this image.
+ *                   example: 837a06a9fc5a
  *                 localVersion:
  *                   type: string
  *                   description: Version of the running instance. Use this field for client compatibility checks.
@@ -321,6 +326,7 @@ app.get("/.well-known/acme-challenge/:token", acmeChallengeHandler);
  */
 app.get("/version", authenticateJWT, async (req, res) => {
   const localVersion = getLocalVersion();
+  const buildId = getLocalBuildId();
 
   if (!localVersion) {
     databaseLogger.error("No version information available", undefined, {
@@ -330,7 +336,7 @@ app.get("/version", authenticateJWT, async (req, res) => {
   }
 
   if (req.query.checkRemote === "false") {
-    return res.json({ localVersion, status: "update_check_disabled" });
+    return res.json({ localVersion, buildId, status: "update_check_disabled" });
   }
 
   try {
@@ -349,7 +355,7 @@ app.get("/version", authenticateJWT, async (req, res) => {
         operation: "version_check",
         rawTag,
       });
-      return res.json({ localVersion, status: "unknown" });
+      return res.json({ localVersion, buildId, status: "unknown" });
     }
 
     const localComparableVersion =
@@ -368,6 +374,7 @@ app.get("/version", authenticateJWT, async (req, res) => {
 
     const response = {
       status,
+      buildId,
       localVersion: localVersion,
       version: remoteVersion,
       remoteVersion: remoteVersion,
@@ -386,7 +393,7 @@ app.get("/version", authenticateJWT, async (req, res) => {
     databaseLogger.error("Version check failed", err, {
       operation: "version_check",
     });
-    res.json({ localVersion, status: "unknown" });
+    res.json({ localVersion, buildId, status: "unknown" });
   }
 });
 
