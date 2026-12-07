@@ -82,3 +82,43 @@
     border-radius: 2px;
   }
 }
+
+
+html[data-branding-background="true"] [data-branding-app-root] {
+  position: relative;
+  isolation: isolate;
+  background-color: color-mix(in srgb, var(--background) 88%, transparent);
+}
+
+html[data-branding-background="true"] [data-branding-app-root]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--branding-background-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  opacity: var(--branding-background-opacity, 0.35);
+}
+
+html[data-branding-background="true"] [data-branding-app-root] .bg-background {
+  background-color: color-mix(in srgb, var(--background) 88%, transparent);
+}
+
+html[data-branding-background="true"] [data-branding-app-root] .bg-sidebar {
+  background-color: color-mix(in srgb, var(--sidebar) 92%, transparent);
+}
+
+html[data-branding-background="true"] [data-branding-app-root] .bg-card {
+  background-color: color-mix(in srgb, var(--card) 88%, transparent);
+}
+
+html[data-branding-background="true"] [data-branding-app-root] .bg-popover {
+  background-color: color-mix(in srgb, var(--popover) 92%, transparent);
+}
+
+html[data-branding-background="true"] [data-branding-app-root] .bg-muted {
+  background-color: color-mix(in srgb, var(--muted) 86%, transparent);
+}

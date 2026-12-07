@@ -21,6 +21,7 @@ export function AdminBrandingSection({
   onSave,
   onResetLogo,
   onResetWallpaper,
+  onResetBackground,
 }: {
   open: boolean;
   onToggle: () => void;
@@ -30,10 +31,12 @@ export function AdminBrandingSection({
   onSave: () => void;
   onResetLogo: () => void;
   onResetWallpaper: () => void;
+  onResetBackground: () => void;
 }) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
+  const backgroundInputRef = useRef<HTMLInputElement>(null);
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -64,6 +67,23 @@ export function AdminBrandingSection({
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setSettings({ ...settings, wallpaper: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleBackgroundChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !settings) return;
+    if (!isAcceptedBrandingWallpaperFile(file)) {
+      alert(t("admin.brandingBackgroundInvalid"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setSettings({ ...settings, backgroundImage: reader.result });
       }
     };
     reader.readAsDataURL(file);
@@ -202,6 +222,83 @@ export function AdminBrandingSection({
             </div>
           </div>
 
+
+          <div className="flex flex-col gap-2 py-3 border-b border-border">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium leading-snug">
+                {t("admin.brandingBackground")}
+              </span>
+              <span className="text-xs text-muted-foreground leading-snug">
+                {t("admin.brandingBackgroundDesc")}
+              </span>
+            </div>
+            <div className="relative w-full max-w-sm h-28 overflow-hidden border border-border bg-muted/40">
+              {settings.backgroundImage ? (
+                <img
+                  src={settings.backgroundImage}
+                  alt={t("admin.brandingBackground")}
+                  className="absolute inset-0 size-full object-cover"
+                  style={{ opacity: settings.backgroundOpacity / 100 }}
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
+                  {t("admin.brandingBackground")}
+                </div>
+              )}
+            </div>
+            <input
+              ref={backgroundInputRef}
+              type="file"
+              accept={BRANDING_WALLPAPER_ACCEPT}
+              className="hidden"
+              onChange={handleBackgroundChange}
+            />
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => backgroundInputRef.current?.click()}
+              >
+                {t("admin.brandingBackgroundUpload")}
+              </Button>
+              {settings.backgroundImage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onResetBackground}
+                  disabled={saving}
+                >
+                  {t("admin.brandingBackgroundReset")}
+                </Button>
+              )}
+            </div>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="flex items-center justify-between font-medium text-foreground">
+                <span>{t("admin.brandingBackgroundOpacity")}</span>
+                <span className="tabular-nums">
+                  {settings.backgroundOpacity}%
+                </span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={settings.backgroundOpacity}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    backgroundOpacity: Number(event.target.value),
+                  })
+                }
+                className="w-full accent-accent-brand"
+                aria-label={t("admin.brandingBackgroundOpacity")}
+              />
+              <span className="text-muted-foreground">
+                {t("admin.brandingBackgroundOpacityDesc")}
+              </span>
+            </label>
+          </div>
           <div className="flex gap-2 pt-3">
             <Button
               size="sm"

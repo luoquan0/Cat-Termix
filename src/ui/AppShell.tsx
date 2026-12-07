@@ -3001,6 +3001,7 @@ export function AppShell({
     <ServerStatusProvider isAuthenticated={!!username}>
       <div
         className="flex flex-col w-screen bg-background"
+        data-branding-app-root
         style={{ height: "100dvh" }}
       >
         <div className="flex flex-1 min-h-0">

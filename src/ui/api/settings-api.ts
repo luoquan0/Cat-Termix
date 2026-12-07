@@ -57,6 +57,10 @@ export interface BrandingSettings {
   logo: string | null;
   /** WEBP login background, or null for the default pattern. */
   wallpaper: string | null;
+  /** WEBP authenticated application background. */
+  backgroundImage: string | null;
+  /** Application background image opacity, from 0 to 100. */
+  backgroundOpacity: number;
 }
 
 export interface BrandingSettingsUpdate {
@@ -64,6 +68,8 @@ export interface BrandingSettingsUpdate {
   tagline?: string;
   logo?: string | null;
   wallpaper?: string | null;
+  backgroundImage?: string | null;
+  backgroundOpacity?: number;
 }
 
 /** Public endpoint -- no auth required, so the login screen can read it. */

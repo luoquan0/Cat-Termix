@@ -422,6 +422,8 @@ export function AdminSettingsPanel({
         tagline: brandingSettings.tagline,
         logo: brandingSettings.logo,
         wallpaper: brandingSettings.wallpaper,
+        backgroundImage: brandingSettings.backgroundImage,
+        backgroundOpacity: brandingSettings.backgroundOpacity,
       });
       setBrandingSettings(saved);
       applyBranding(saved);
@@ -438,6 +440,21 @@ export function AdminSettingsPanel({
     setBrandingSaving(true);
     try {
       const saved = await updateBranding({ wallpaper: null });
+      setBrandingSettings(saved);
+      applyBranding(saved);
+      toast.success(t("admin.brandingSaved"));
+    } catch (e) {
+      toast.error(apiErrorMessage(e, t("admin.brandingSaveFailed")));
+    } finally {
+      setBrandingSaving(false);
+    }
+  }
+
+  async function handleResetBrandingBackground() {
+    if (!brandingSettings) return;
+    setBrandingSaving(true);
+    try {
+      const saved = await updateBranding({ backgroundImage: null });
       setBrandingSettings(saved);
       applyBranding(saved);
       toast.success(t("admin.brandingSaved"));
@@ -876,6 +893,7 @@ export function AdminSettingsPanel({
         onSave={() => void handleSaveBranding()}
         onResetLogo={() => void handleResetBrandingLogo()}
         onResetWallpaper={() => void handleResetBrandingWallpaper()}
+        onResetBackground={() => void handleResetBrandingBackground()}
       />
 
       <AdminDatabaseSection

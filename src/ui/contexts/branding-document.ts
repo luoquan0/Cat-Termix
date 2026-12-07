@@ -27,3 +27,24 @@ export function nextIconHref(
   if (customLogo) return customLogo;
   return defaultHref ?? currentHref;
 }
+
+export function applyDocumentBackground(
+  settings: { backgroundImage: string | null; backgroundOpacity: number },
+  root: HTMLElement,
+): void {
+  if (!settings.backgroundImage) {
+    root.removeAttribute("data-branding-background");
+    root.style.removeProperty("--branding-background-image");
+    root.style.removeProperty("--branding-background-opacity");
+    return;
+  }
+  root.setAttribute("data-branding-background", "true");
+  root.style.setProperty(
+    "--branding-background-image",
+    `url("${settings.backgroundImage}")`,
+  );
+  root.style.setProperty(
+    "--branding-background-opacity",
+    String(Math.min(100, Math.max(0, settings.backgroundOpacity)) / 100),
+  );
+}

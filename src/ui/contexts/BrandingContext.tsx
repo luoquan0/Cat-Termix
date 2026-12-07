@@ -13,6 +13,7 @@ import {
   BRANDING_ICON_SELECTORS,
   captureDefaultIconHrefs,
   nextIconHref,
+  applyDocumentBackground,
 } from "./branding-document.ts";
 
 const DEFAULT_APP_NAME = "Termix";
@@ -24,6 +25,8 @@ interface BrandingContextValue {
   tagline: string;
   logo: string | null;
   wallpaper: string | null;
+  backgroundImage: string | null;
+  backgroundOpacity: number;
   /** Re-applies a freshly saved BrandingSettings without a page reload. */
   applyBranding: (settings: BrandingSettings) => void;
 }
@@ -34,11 +37,14 @@ const BrandingContext = createContext<BrandingContextValue>({
   tagline: "",
   logo: null,
   wallpaper: null,
+  backgroundImage: null,
+  backgroundOpacity: 35,
   applyBranding: () => {},
 });
 
 function applyDocumentBranding(settings: BrandingSettings): void {
   document.title = settings.appName;
+  applyDocumentBackground(settings, document.documentElement);
   if (settings.logo) {
     captureDefaultIconHrefs(DEFAULT_ICON_HREFS, (selector) =>
       document.querySelector<HTMLLinkElement>(selector),
@@ -62,6 +68,8 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     tagline: "",
     logo: null,
     wallpaper: null,
+    backgroundImage: null,
+    backgroundOpacity: 35,
   });
 
   useEffect(() => {
@@ -93,6 +101,8 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
       tagline: branding.tagline,
       logo: branding.logo,
       wallpaper: branding.wallpaper,
+      backgroundImage: branding.backgroundImage,
+      backgroundOpacity: branding.backgroundOpacity,
       applyBranding,
     }),
     [ready, branding, applyBranding],

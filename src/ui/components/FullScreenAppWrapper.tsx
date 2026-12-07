@@ -174,8 +174,8 @@ export const FullScreenAppWrapper: React.FC<FullScreenAppWrapperProps> = ({
         <TabProvider>
           <>
             <div
-              className="w-full h-screen overflow-hidden flex items-center justify-center"
-              style={{ backgroundColor: "var(--bg-base)" }}
+              className="w-full h-screen overflow-hidden flex items-center justify-center bg-background"
+              data-branding-app-root
             >
               <Auth onLogin={handleAuthSuccess} />
               <Toaster
@@ -203,8 +203,8 @@ export const FullScreenAppWrapper: React.FC<FullScreenAppWrapperProps> = ({
       <TabProvider>
         <>
           <div
-            className="w-full h-screen overflow-hidden"
-            style={{ backgroundColor: "var(--bg-base)" }}
+            className="w-full h-screen overflow-hidden bg-background"
+            data-branding-app-root
           >
             {children(hostConfig, phase)}
           </div>
