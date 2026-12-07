@@ -29,3 +29,11 @@ export function getLocalVersion(): string | null {
     null;
   return cached;
 }
+
+
+/** Short source revision baked into the running build, when available. */
+export function getLocalBuildId(): string | null {
+  const value = process.env.BUILD_ID || process.env.GITHUB_SHA || null;
+  if (!value || value === "unknown") return null;
+  return value.slice(0, 12);
+}
