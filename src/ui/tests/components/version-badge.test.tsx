@@ -53,11 +53,11 @@ describe("VersionBadge", () => {
     expect(screen.getByText("dashboardTab.stable")).toBeTruthy();
   });
 
-  it("stays inert on the beta channel, which the release page does not serve", () => {
+  it("hides the badge when the installed build is up to date", () => {\n    const { container } = render(<VersionBadge status="up_to_date" />);\n    expect(container.textContent).toBe("");\n  });\n\n  it("stays inert on the beta channel, which the release page does not serve", () => {
     render(<VersionBadge status="beta" releaseUrl={RELEASE_URL} />);
 
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("dashboard.beta".toUpperCase())).toBeTruthy();
+    expect(screen.queryByText("dashboard.beta".toUpperCase())).toBeNull();
   });
 
   // The dashboard's stats bar sits in a flex column, so its badge needs
