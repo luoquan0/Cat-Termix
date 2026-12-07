@@ -1357,7 +1357,6 @@ export function DashboardTab({
               </h1>
               <p className="text-xs text-muted-foreground">{todayLabel}</p>
             </div>
-
           </Card>
           {allSlots.map((slot) => (
             <div
