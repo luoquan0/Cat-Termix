@@ -30,7 +30,6 @@ export function getLocalVersion(): string | null {
   return cached;
 }
 
-
 /** The upstream source build ID embedded in the container image. */
 export function getLocalBuildId(): string | null {
   const value = process.env.BUILD_ID?.trim();
