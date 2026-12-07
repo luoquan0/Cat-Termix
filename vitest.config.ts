@@ -1,0 +1,127 @@
+import path from "path";
+import { defineConfig } from "vitest/config";
+
+const SDK_SOURCE_PARTS = [
+  "backend",
+  "capabilities",
+  "changelog",
+  "db",
+  "ddl",
+  "desktop",
+  "docs",
+  "host-commands",
+  "manifest",
+  "net-guard",
+  "openapi",
+  "operations",
+  "settings",
+  "ssh-certs",
+  "ssh-keys",
+  "table-builder",
+];
+
+export default defineConfig({
+  resolve: {
+    alias: [
+      {
+        find: "@termix-ssh/plugin-sdk/frontend",
+        replacement: path.resolve(
+          __dirname,
+          "./packages/plugin-sdk/src/frontend.ts",
+        ),
+      },
+      {
+        find: "@termix-ssh/plugin-sdk/ui",
+        replacement: path.resolve(__dirname, "./src/ui/plugin-host/sdk-ui.ts"),
+      },
+      // The rest of the SDK runs from source too, so coverage counts it. The
+      // package itself points at dist, which coverage leaves out.
+      {
+        find: "@termix-ssh/plugin-sdk/host-scripts",
+        replacement: path.resolve(
+          __dirname,
+          "./packages/plugin-sdk/src/host-scripts/index.ts",
+        ),
+      },
+      {
+        find: new RegExp(
+          "^@termix-ssh/plugin-sdk/(" + SDK_SOURCE_PARTS.join("|") + ")$",
+        ),
+        replacement: path.resolve(__dirname, "./packages/plugin-sdk/src/$1.ts"),
+      },
+      {
+        find: "@termix-ssh/plugin-host/testing",
+        replacement: path.resolve(
+          __dirname,
+          "./src/ui/plugin-host/testing-host.tsx",
+        ),
+      },
+      { find: "@/types", replacement: path.resolve(__dirname, "./src/types") },
+      { find: "@", replacement: path.resolve(__dirname, "./src/ui") },
+    ],
+  },
+  test: {
+    globals: true,
+    setupFiles: ["./vitest.setup.ts"],
+    // Forks workers on Windows abort now and then (0xC0000409) in a random
+    // file and Vitest reports "Worker exited unexpectedly". Threads don't.
+    pool: "threads",
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "html"],
+      reportsDirectory: "./coverage",
+      exclude: [
+        "**/node_modules/**",
+        "**/dist/**",
+        "**/coverage/**",
+        "electron/**",
+        "scripts/**",
+        "**/*.config.*",
+        "**/*.test.{ts,tsx}",
+        "src/backend/test-helpers/**",
+        "src/backend/tests/**",
+        "src/ui/tests/**",
+        "src/ui/locales/**",
+      ],
+    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "backend",
+          environment: "node",
+          include: ["src/backend/**/*.test.ts"],
+          setupFiles: [
+            "./vitest.setup.ts",
+            "./src/backend/tests/fixtures/in-process-runner.ts",
+          ],
+          // The repository tests can be pointed at a real Postgres or MySQL
+          // (TEST_DIALECT). Connecting, migrating and clearing tables between
+          // tests costs seconds there, against microseconds for in-memory
+          // SQLite, so the default timeout only fits the SQLite run.
+          testTimeout: process.env.TEST_DIALECT ? 60_000 : 5_000,
+          hookTimeout: process.env.TEST_DIALECT ? 60_000 : 10_000,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "frontend",
+          environment: "jsdom",
+          include: ["src/ui/**/*.test.{ts,tsx}"],
+          // The CLI bundle test builds under node_modules; inline it so its
+          // SDK imports hit the aliases instead of a second copy of the SDK.
+          server: { deps: { inline: [/cli-bundle-test/] } },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "scripts",
+          environment: "node",
+          include: ["scripts/**/*.test.ts"],
+        },
+      },
+    ],
+  },
+});
