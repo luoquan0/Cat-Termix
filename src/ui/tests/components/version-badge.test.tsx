@@ -52,8 +52,8 @@ describe("VersionBadge", () => {
   });
 
   it("emits no stray whitespace class when no className is passed", () => {
-    render(<VersionBadge status="up_to_date" />);
-    const badge = screen.getByText("dashboardTab.stable");
+    render(<VersionBadge status="requires_update" />);
+    const badge = screen.getByText(UPDATE_TEXT);
     expect(badge.className).toBe(badge.className.trim());
   });
 
