@@ -12,7 +12,7 @@ export function VersionBadge({
   className = "",
 }: VersionBadgeProps) {
   const { t } = useTranslation();
-  if (status === "unknown") return null;
+  if (status === "unknown" || status === "up_to_date") return null;
 
   const badgeClassName = `text-[10px] px-1.5 py-0.5 font-semibold leading-none ${
     status === "beta"
