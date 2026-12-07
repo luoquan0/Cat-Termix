@@ -45,6 +45,7 @@ export interface VersionInfo {
   /** Same value as remoteVersion; the endpoint sends both. */
   version?: string;
   localVersion?: string;
+  buildId?: string | null;
   remoteVersion?: string;
   latest_release?: {
     tag_name?: string;
