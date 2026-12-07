@@ -148,9 +148,10 @@ describe("dashboard update availability", () => {
 
   it("keeps deferred and downloaded updates visible", () => {
     for (const phase of ["deferred", "downloaded"]) {
-      expect(
-        resolveUpdateAvailability({ phase, heartbeat }, now),
-      ).toEqual({ installed: true, status: "requires_update" });
+      expect(resolveUpdateAvailability({ phase, heartbeat }, now)).toEqual({
+        installed: true,
+        status: "requires_update",
+      });
     }
   });
 
@@ -161,14 +162,18 @@ describe("dashboard update availability", () => {
     });
     expect(
       resolveUpdateAvailability(
-        { phase: "available", heartbeat: new Date(now - 181_000).toISOString() },
+        {
+          phase: "available",
+          heartbeat: new Date(now - 181_000).toISOString(),
+        },
         now,
       ),
     ).toEqual({ installed: false, status: "unknown" });
     for (const phase of ["checking", "error", "recovery_required"]) {
-      expect(
-        resolveUpdateAvailability({ phase, heartbeat }, now),
-      ).toEqual({ installed: true, status: "unknown" });
+      expect(resolveUpdateAvailability({ phase, heartbeat }, now)).toEqual({
+        installed: true,
+        status: "unknown",
+      });
     }
   });
 
@@ -179,7 +184,9 @@ describe("dashboard update availability", () => {
   });
 
   it("serves only the safe status to authenticated non-admin users", async () => {
-    directory = await mkdtemp(path.join(os.tmpdir(), "cat-update-public-status-"));
+    directory = await mkdtemp(
+      path.join(os.tmpdir(), "cat-update-public-status-"),
+    );
     server = await startServer();
     vi.spyOn(server.mock.ctx.files, "dataDir").mockResolvedValue(directory);
     await mkdir(path.join(directory, "updates"), { recursive: true });
