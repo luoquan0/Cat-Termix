@@ -10,7 +10,9 @@ const parsedBuildTimestamp = rawBuildTimestamp
 const buildTimestamp = Number.isInteger(parsedBuildTimestamp)
   ? parsedBuildTimestamp
   : Math.floor(Date.now() / 1000);
+const buildId = (process.env.BUILD_ID || process.env.GITHUB_SHA || "").slice(0, 12);
 const buildInfo = {
+  buildId,
   buildTimestamp,
   generatedAt: new Date().toISOString(),
 };
