@@ -93,7 +93,12 @@ jobs:
             "cat-termix/prepare-ai-preview2"
             "cat-termix/prepare-ai-preview3"
             "cat-termix/prepare-ai-preview4"
-            "cat-termix/upstream-original-26.11.1"
+            "cat-termix/upstream-original-26.11.1",
+            "cat-termix-v12-format"
+            "cat-termix-v12-formatted-38113856845"
+            "cat-termix-v12-validation"
+            "dev-agent-stability-validation"
+            "dev-chat-model-ui-ci"
           )
           deleted=()
           retained=()
