@@ -56,7 +56,7 @@ describe("SystemOverviewWidget update indicator", () => {
     // return early without ever comparing against the latest release.
     getVersionInfo.mockResolvedValue({
       status: "up_to_date",
-      localVersion: "2.6.1",
+      buildId: "837a06a9fc5a",
     });
 
     renderWidget();
@@ -70,7 +70,7 @@ describe("SystemOverviewWidget update indicator", () => {
     // return in either mode, so the row could never appear.
     getVersionInfo.mockResolvedValue({
       status: "requires_update",
-      localVersion: "2.6.0",
+      buildId: "837a06a9fc5a",
       remoteVersion: "2.6.1",
     });
 
@@ -86,7 +86,7 @@ describe("SystemOverviewWidget update indicator", () => {
     // label of an update-available row said "Up to date  Update available".
     getVersionInfo.mockResolvedValue({
       status: "requires_update",
-      localVersion: "2.6.0",
+      buildId: "837a06a9fc5a",
     });
 
     renderWidget();
@@ -105,7 +105,7 @@ describe("SystemOverviewWidget update indicator", () => {
 
     renderWidget();
 
-    await waitFor(() => expect(screen.getByText("2.6.1")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("837a06a9fc5a")).toBeTruthy());
     expect(screen.queryByText("homepage.overviewUpdateAvailable")).toBeNull();
     expect(screen.queryByText("homepage.overviewUpdateLabel")).toBeNull();
   });
@@ -113,13 +113,13 @@ describe("SystemOverviewWidget update indicator", () => {
   it("shows no update row on a beta build, which is ahead rather than behind", async () => {
     getVersionInfo.mockResolvedValue({
       status: "beta",
-      localVersion: "2.7.0",
+      buildId: "837a06a9fc5a",
       remoteVersion: "2.6.1",
     });
 
     renderWidget();
 
-    await waitFor(() => expect(screen.getByText("2.7.0")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("837a06a9fc5a")).toBeTruthy());
     expect(screen.queryByText("homepage.overviewUpdateAvailable")).toBeNull();
   });
 });
