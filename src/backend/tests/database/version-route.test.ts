@@ -61,6 +61,7 @@ it("keeps the installed version if the release has no parseable version", async 
   );
   expect(res.json).toHaveBeenCalledWith({
     localVersion: "2.7.1",
+    buildId: "837a06a9fc5a",
     status: "unknown",
   });
 });
