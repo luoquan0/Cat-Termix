@@ -28,16 +28,14 @@ describe("VersionBadge", () => {
     expect(badge.className).toContain("text-yellow-400");
   });
 
-  it("stays inert when up to date", () => {
-    render(<VersionBadge status="up_to_date" releaseUrl={RELEASE_URL} />);
-    expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("dashboardTab.stable")).toBeTruthy();
+  it("hides the badge when up to date", () => {
+    const { container } = render(<VersionBadge status="up_to_date" />);
+    expect(container.textContent).toBe("");
   });
 
-  it("stays inert on the beta channel", () => {
-    render(<VersionBadge status="beta" releaseUrl={RELEASE_URL} />);
-    expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("dashboard.beta".toUpperCase())).toBeTruthy();
+  it("hides the badge on the beta channel", () => {
+    const { container } = render(<VersionBadge status="beta" />);
+    expect(container.textContent).toBe("");
   });
 
   it("appends the caller's className without dropping the status classes", () => {
@@ -51,14 +49,6 @@ describe("VersionBadge", () => {
     const badge = screen.getByText(UPDATE_TEXT);
     expect(badge.className).toContain("w-fit");
     expect(badge.className).toContain("bg-yellow-500/20");
-  });
-
-  it("applies the className on the inert span too", () => {
-    render(<VersionBadge status="up_to_date" className="w-fit" />);
-    const badge = screen.getByText("dashboardTab.stable");
-    expect(badge.tagName).toBe("SPAN");
-    expect(badge.className).toContain("w-fit");
-    expect(badge.className).toContain("bg-accent-brand/20");
   });
 
   it("emits no stray whitespace class when no className is passed", () => {
