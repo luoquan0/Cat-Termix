@@ -98,7 +98,9 @@ jobs:
             "cat-termix-v12-formatted-38113856845"
             "cat-termix-v12-validation"
             "dev-agent-stability-validation"
-            "dev-chat-model-ui-ci"
+            "dev-chat-model-ui-ci",
+            "cat-termix-v12-candidate-38113113771",
+            "cat-termix-v13-formatted-38119639877"
           )
           deleted=()
           retained=()
