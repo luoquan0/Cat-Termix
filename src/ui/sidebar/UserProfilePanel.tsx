@@ -1328,7 +1328,7 @@ export function UserProfilePanel({
             </span>
             <div className="flex items-center justify-between mt-1.5">
               <span className="text-sm font-bold text-accent-brand">
-                {version ? `v${version}` : "—"}
+                {version || "—"}
               </span>
               <VersionBadge status={versionStatus} releaseUrl={releaseUrl} />
             </div>
