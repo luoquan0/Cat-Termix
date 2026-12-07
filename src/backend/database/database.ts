@@ -352,7 +352,13 @@ app.get("/version", authenticateJWT, async (req, res) => {
       return res.json({ localVersion, status: "unknown" });
     }
 
-    const versionComparison = compareSemver(localVersion, remoteVersion);
+    const localComparableVersion =
+      localVersion.match(/^(\d+\.\d+\.\d+)-cat-termix\.\d+$/i)?.[1] ??
+      localVersion;
+    const versionComparison = compareSemver(
+      localComparableVersion,
+      remoteVersion,
+    );
     const status =
       versionComparison === null || versionComparison === 0
         ? "up_to_date"

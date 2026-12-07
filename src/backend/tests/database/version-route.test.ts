@@ -21,18 +21,22 @@ const route = ast.statements.find(
 ) as ts.ExpressionStatement;
 const callback = (route.expression as ts.CallExpression).arguments[2];
 
-async function invoke(fetchGitHubAPI: ReturnType<typeof vi.fn>) {
+async function invoke(
+  fetchGitHubAPI: ReturnType<typeof vi.fn>,
+  localVersion = "2.7.1",
+) {
   const handler = runInNewContext(
     ts.transpileModule(`(${callback.getText(ast)})`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText,
     {
-      getLocalVersion: () => "2.7.1",
+      getLocalVersion: () => localVersion,
       databaseLogger: { warn: vi.fn(), error: vi.fn() },
       fetchGitHubAPI,
       REPO_OWNER: "Termix-SSH",
       REPO_NAME: "Termix",
-      compareSemver: () => -1,
+      compareSemver: (local: string, remote: string) =>
+        local === remote ? 0 : local > remote ? 1 : -1,
     },
   );
   const res = { json: vi.fn(), status: vi.fn(), send: vi.fn() };
@@ -67,6 +71,20 @@ it("still reports a newer release when the check succeeds", async () => {
       localVersion: "2.7.1",
       status: "requires_update",
       remoteVersion: "2.8.0",
+    }),
+  );
+});
+
+it("shows the full Cat-Termix build number without treating its suffix as an upstream update", async () => {
+  const res = await invoke(
+    vi.fn().mockResolvedValue({ data: { tag_name: "2.9.2" } }),
+    "2.9.2-cat-termix.31",
+  );
+  expect(res.json).toHaveBeenCalledWith(
+    expect.objectContaining({
+      localVersion: "2.9.2-cat-termix.31",
+      status: "up_to_date",
+      remoteVersion: "2.9.2",
     }),
   );
 });
