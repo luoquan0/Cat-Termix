@@ -80,7 +80,9 @@ export interface CatTermixUpdateAvailability {
  * GitHub release feed. A missing/disabled helper is "unknown", never an
  * invented update.
  */
-export async function getVersionInfo(checkRemote = false): Promise<VersionInfo> {
+export async function getVersionInfo(
+  checkRemote = false,
+): Promise<VersionInfo> {
   try {
     const [versionResponse, updaterStatus] = await Promise.all([
       authApi.get(`/version${checkRemote ? "" : "?checkRemote=false"}`),
