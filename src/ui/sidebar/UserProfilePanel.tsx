@@ -687,25 +687,13 @@ export function UserProfilePanel({
       .catch(() => {});
     getVersionInfo()
       .then((info) => {
-        setVersion(info.localVersion);
+        setVersion(info.buildId ?? "");
         setVersionStatus(info.status ?? "unknown");
         setReleaseUrl(releaseUrlFrom(info));
       })
       .catch(() => {
-        // Backend/network unreachable (offline machine). The installer
-        // version is still known locally via Electron, so use that instead
-        // of leaving the version blank.
-        if (isElectron()) {
-          window.electronAPI
-            ?.getAppVersion?.()
-            .then((appVersion) => {
-              if (appVersion) {
-                setVersion(appVersion);
-                setVersionStatus("unknown");
-              }
-            })
-            .catch(() => {});
-        }
+        setVersion("");
+        setVersionStatus("unknown");
       });
   }, [t]);
 
