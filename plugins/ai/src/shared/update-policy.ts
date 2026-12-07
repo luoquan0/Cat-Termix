@@ -74,9 +74,7 @@ export function resolveUpdateAvailability(
 ): UpdateAvailability {
   const heartbeat = Date.parse(status?.heartbeat ?? "");
   const installed =
-    Number.isFinite(heartbeat) &&
-    heartbeat <= now &&
-    now - heartbeat < 180_000;
+    Number.isFinite(heartbeat) && heartbeat <= now && now - heartbeat < 180_000;
 
   if (!installed) return { installed: false, status: "unknown" };
 
