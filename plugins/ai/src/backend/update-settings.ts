@@ -8,6 +8,7 @@ import {
   DEFAULT_UPDATE_POLICY,
   validateUpdatePolicy,
   resolveUpdateRequestProgress,
+  resolveUpdateAvailability,
 } from "../shared/update-policy.js";
 
 /** No Docker socket or updater command execution is ever exposed to the AI process. */
@@ -49,6 +50,17 @@ export function registerUpdateSettings(router: Router, ctx: PluginContext) {
     timer.unref();
     ctx.disposables.add(() => clearInterval(timer));
   }
+  // Read-only, authenticated status for the dashboard and other users.
+  // It intentionally exposes no updater policy, proxy URL, or error message.
+  router.get("/updates/status", async (_req, res) => {
+    try {
+      res.json(resolveUpdateAvailability(await read("status.json")));
+    } catch {
+      // Missing or unreadable updater state must never create a false update badge.
+      res.json({ installed: false, status: "unknown" });
+    }
+  });
+
   router.get("/updates", async (_req, res) => {
     if (!(await canManage())) return res.json({ canManage: false });
     try {

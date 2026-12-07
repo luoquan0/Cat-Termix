@@ -57,6 +57,40 @@ export interface UpdateStatus {
   heartbeat?: string;
 }
 
+export interface UpdateAvailability {
+  installed: boolean;
+  status: "up_to_date" | "requires_update" | "unknown";
+}
+
+/**
+ * Dashboard update status must follow the updater's verified GHCR comparison,
+ * not GitHub's unrelated upstream Termix release. The updater compares the
+ * complete image config and layers, so do not compare revision SHAs here:
+ * the same source revision can still produce a different image.
+ */
+export function resolveUpdateAvailability(
+  status: UpdateStatus | null | undefined,
+  now = Date.now(),
+): UpdateAvailability {
+  const heartbeat = Date.parse(status?.heartbeat ?? "");
+  const installed =
+    Number.isFinite(heartbeat) &&
+    heartbeat <= now &&
+    now - heartbeat < 180_000;
+
+  if (!installed) return { installed: false, status: "unknown" };
+
+  if (["available", "deferred", "downloaded"].includes(status?.phase ?? "")) {
+    return { installed: true, status: "requires_update" };
+  }
+
+  if (["current", "updated"].includes(status?.phase ?? "")) {
+    return { installed: true, status: "up_to_date" };
+  }
+
+  return { installed: true, status: "unknown" };
+}
+
 export interface UpdateInfo {
   canManage: boolean;
   installed: boolean;

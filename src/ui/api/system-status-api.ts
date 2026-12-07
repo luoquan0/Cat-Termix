@@ -41,6 +41,7 @@ export async function getReleasesRSS(
 }
 
 export interface VersionInfo {
+  /** Cat-Termix GHCR updater result; never inferred from upstream Termix releases. */
   status?: "up_to_date" | "requires_update" | "beta" | "unknown";
   /** Same value as remoteVersion; the endpoint sends both. */
   version?: string;
@@ -63,20 +64,32 @@ export interface VersionInfo {
   [key: string]: unknown;
 }
 
-// Where the release page lives inside a version response. Both surfaces that
-// render a version badge read it, and an empty string is what they treat as
-// "no link to offer", so keep the shape in one place rather than repeating the
-// optional chain at each call site.
+// Legacy release metadata helper. The Cat-Termix update badge is intentionally
+// non-clickable and its availability comes from the GHCR updater status.
 export function releaseUrlFrom(info: VersionInfo | null | undefined): string {
   return info?.latest_release?.html_url ?? "";
 }
 
-export async function getVersionInfo(checkRemote = true): Promise<VersionInfo> {
+export interface CatTermixUpdateAvailability {
+  installed: boolean;
+  status: "up_to_date" | "requires_update" | "unknown";
+}
+
+/**
+ * The badge follows the Cat-Termix GHCR updater, not the upstream Termix
+ * GitHub release feed. A missing/disabled helper is "unknown", never an
+ * invented update.
+ */
+export async function getVersionInfo(checkRemote = false): Promise<VersionInfo> {
   try {
-    const response = await authApi.get(
-      `/version${checkRemote ? "" : "?checkRemote=false"}`,
-    );
-    return response.data;
+    const [versionResponse, updaterStatus] = await Promise.all([
+      authApi.get(`/version${checkRemote ? "" : "?checkRemote=false"}`),
+      authApi
+        .get<CatTermixUpdateAvailability>("/plugin-api/ai/updates/status")
+        .then(({ data }) => data.status)
+        .catch(() => "unknown" as const),
+    ]);
+    return { ...versionResponse.data, status: updaterStatus };
   } catch (error) {
     handleApiError(error, "fetch version info");
   }
