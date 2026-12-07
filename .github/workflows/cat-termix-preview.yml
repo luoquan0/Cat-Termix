@@ -140,6 +140,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Resolve upstream build ID
+        run: |
+          set -euo pipefail
+          BUILD_ID="$(tr -d '[:space:]' < UPSTREAM_BUILD_ID)"
+          [[ "$BUILD_ID" =~ ^[0-9a-f]{40}$ ]]
+          echo "BUILD_ID=$BUILD_ID" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v4
         with:
           buildkitd-config-inline: |
@@ -156,6 +162,8 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
+          build-args: |
+            BUILD_ID=${{ env.BUILD_ID }}
           platforms: linux/${{ matrix.arch }}
           push: true
           tags: ${{ env.IMAGE }}:build-${{ github.sha }}-${{ matrix.arch }}
@@ -164,7 +172,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=2.9.2-ai-preview.31
+            org.opencontainers.image.version=2.9.2-ai-preview.32
             org.opencontainers.image.title=Cat-Termix AI Preview
       - name: Start the exact image and check health, web and bundled AI
         env:
@@ -258,7 +266,7 @@ jobs:
           set -euo pipefail
           docker buildx imagetools create \
             --tag "$IMAGE:sha-$GITHUB_SHA" \
-            --tag "$IMAGE:2.9.2-ai-preview.31" \
+            --tag "$IMAGE:2.9.2-ai-preview.32" \
             "$IMAGE:build-$GITHUB_SHA-amd64" \
             "$IMAGE:build-$GITHUB_SHA-arm64"
           mkdir -p /tmp/cat-termix-release
@@ -268,10 +276,10 @@ jobs:
             ([.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length) == 1 and
             ([.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length) == 1
           ' /tmp/cat-termix-release/index.json
-          printf 'Source: %s\nPreview image: %s\nPinned tag: %s\nRolling ai-dev: unchanged\nArchitectures: linux/amd64, linux/arm64\n' "$GITHUB_SHA" "$IMAGE:2.9.2-ai-preview.31" "$IMAGE:sha-$GITHUB_SHA" | tee /tmp/cat-termix-release/release.txt >> "$GITHUB_STEP_SUMMARY"
+          printf 'Source: %s\nPreview image: %s\nPinned tag: %s\nRolling ai-dev: unchanged\nArchitectures: linux/amd64, linux/arm64\n' "$GITHUB_SHA" "$IMAGE:2.9.2-ai-preview.32" "$IMAGE:sha-$GITHUB_SHA" | tee /tmp/cat-termix-release/release.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Check anonymous image access
         run: |
-          if DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$IMAGE:2.9.2-ai-preview.31" > /tmp/cat-termix-release/anonymous-manifest.json; then
+          if DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$IMAGE:2.9.2-ai-preview.32" > /tmp/cat-termix-release/anonymous-manifest.json; then
             echo "Anonymous pull: available" | tee /tmp/cat-termix-release/access.txt >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Anonymous pull: requires GHCR login or changing package visibility to public" | tee /tmp/cat-termix-release/access.txt >> "$GITHUB_STEP_SUMMARY"
